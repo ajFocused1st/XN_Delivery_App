@@ -13,52 +13,17 @@ const { emailDomainAcceptsMail } = require('./email-domain');
 
 const app = express();
 
-const QUOTE_VERSION = '2026-08-20-v2';
+process.env.TZ = 'America/New_York';
+const {VAN,classify}=require('./freight');
+const {route}=require('./travel');
+const ops=require('./operations');
+const booking=require('./booking');
+const QUOTE_VERSION='xn-v2';
 
 const QUOTE_RULES = Object.freeze({
-  vehicleRates: Object.freeze({
-    car: 1.50,
-    suv: 1.75,
-    pickup_truck: 2.00,
-    cargo_van: 2.25,
-    cargo_van_high_roof: 2.75,
-    box_truck: 3.50,
-  }),
-  vehicleMinimums: Object.freeze({
-    car: 30,
-    suv: 40,
-    pickup_truck: 50,
-    cargo_van: 75,
-    cargo_van_high_roof: 95,
-    box_truck: 150,
-  }),
-  vehicleCapacityOrder: Object.freeze([
-    'car',
-    'suv',
-    'pickup_truck',
-    'cargo_van',
-    'cargo_van_high_roof',
-    'box_truck',
-  ]),
-  vehicleCapacities: Object.freeze({
-    car: Object.freeze({ label: 'Car', maxWeight: 100, maxVolumeCubicFeet: 20, maxItemDimensionsInches: Object.freeze([24, 36, 48]) }),
-    suv: Object.freeze({ label: 'SUV', maxWeight: 300, maxVolumeCubicFeet: 60, maxItemDimensionsInches: Object.freeze([36, 48, 72]) }),
-    pickup_truck: Object.freeze({ label: 'Pickup Truck', maxWeight: 1000, maxVolumeCubicFeet: 120, maxItemDimensionsInches: Object.freeze([48, 60, 96]) }),
-    cargo_van: Object.freeze({ label: 'Cargo Van', maxWeight: 2500, maxVolumeCubicFeet: 300, maxItemDimensionsInches: Object.freeze([55, 65, 120]) }),
-    cargo_van_high_roof: Object.freeze({ label: 'Cargo Van (High Roof)', maxWeight: 3500, maxVolumeCubicFeet: 500, maxItemDimensionsInches: Object.freeze([70, 72, 144]) }),
-    box_truck: Object.freeze({ label: 'Box Truck', maxWeight: 4000, maxVolumeCubicFeet: 900, maxItemDimensionsInches: Object.freeze([84, 88, 192]) }),
-  }),
-  weightRate: 0.05,
-  maxTotalWeight: 4000,
-  urgencyFees: Object.freeze({
-    standard_9pm: 0,
-    asap_2hr: 85,
-    expedited_4hr: 50,
-  }),
-  lateNightFee: 75,
-  additionalStopFee: 3.50,
-  extraLaborerFee: 35,
-  stairFeePerFlight: 5,
+  vehicleCapacityOrder: [VAN],
+  vehicleCapacities: { [VAN]: {label:'RAM ProMaster 2500 High Roof'} },
+  maxTotalWeight:3500,
   handlingRules: Object.freeze({
     soloDriverMaxItemWeight: 100,
     assistedHandlingMaxItemWeight: 150,
@@ -74,6 +39,7 @@ function parseFiniteNumber(value, fieldName) {
   if (value === undefined || value === null || value === '') {
     throw new Error(fieldName + ' is required.');
   }
+  if (!['string','number'].includes(typeof value)||String(value).trim()==='') throw new Error(fieldName+' must be numeric.');
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
     throw new Error(fieldName + ' must be a valid number.');
@@ -122,6 +88,10 @@ function buildShipmentProfile(packagesData) {
 
   packagesData.forEach((packageData, index) => {
     const packageNumber = index + 1;
+    for (const key of ['noStack','equipment','rigid','palletized']) {
+      if (packageData?.[key]!==undefined && typeof packageData[key]!=='boolean')
+        throw new Error('Invalid package option '+key+'.');
+    }
     const quantity = parseFiniteNumber(packageData?.qty, `Package ${packageNumber} quantity`);
     const weightPerItem = parseFiniteNumber(packageData?.weight, `Package ${packageNumber} weight`);
     const length = parseFiniteNumber(packageData?.length, `Package ${packageNumber} length`);
@@ -132,7 +102,7 @@ function buildShipmentProfile(packagesData) {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
       throw new Error(`Package ${packageNumber} quantity must be a whole number between 1 and 999.`);
     }
-    if (weightPerItem < 0 || weightPerItem > QUOTE_RULES.maxTotalWeight) {
+    if (weightPerItem <= 0 || weightPerItem > QUOTE_RULES.maxTotalWeight) {
       throw new Error(`Package ${packageNumber} weight is outside the permitted range.`);
     }
     if (![length, width, height].every(dimension => dimension > 0)) {
@@ -155,7 +125,7 @@ function buildShipmentProfile(packagesData) {
   });
 
   if (totalWeight > QUOTE_RULES.maxTotalWeight) {
-    throw new Error('Total weight exceeds the maximum limit of 4000 lbs.');
+    throw new Error('Total weight exceeds the maximum limit of 3500 lbs.');
   }
 
   return {
@@ -168,34 +138,6 @@ function buildShipmentProfile(packagesData) {
   };
 }
 
-function evaluateVehicleFit(vehicleType, shipmentProfile) {
-  const capacity = QUOTE_RULES.vehicleCapacities[vehicleType];
-  if (!capacity) {
-    return { fits: false, reasons: ['A valid vehicle type is required.'] };
-  }
-
-  const reasons = [];
-  if (shipmentProfile.totalWeight > capacity.maxWeight) {
-    reasons.push(`weight exceeds ${capacity.maxWeight} lbs`);
-  }
-  if (shipmentProfile.totalVolumeCubicFeet > capacity.maxVolumeCubicFeet) {
-    reasons.push(`estimated cargo volume exceeds ${capacity.maxVolumeCubicFeet} cubic feet`);
-  }
-  const oversizedItem = shipmentProfile.items.find(item =>
-    item.dimensionsInches.some((dimension, index) => dimension > capacity.maxItemDimensionsInches[index])
-  );
-  if (oversizedItem) {
-    reasons.push(`package ${oversizedItem.packageNumber} dimensions exceed the cargo opening`);
-  }
-
-  return { fits: reasons.length === 0, reasons };
-}
-
-function getVehicleRecommendation(shipmentProfile, disabledVehicles = new Set()) {
-  return QUOTE_RULES.vehicleCapacityOrder.find(vehicleType =>
-    !disabledVehicles.has(vehicleType) && evaluateVehicleFit(vehicleType, shipmentProfile).fits
-  ) || null;
-}
 
 function validateOperationalConsistency(stopsData, serviceDetails, shipmentProfile) {
   const rules = QUOTE_RULES.handlingRules;
@@ -260,15 +202,13 @@ function getDriverHandlingFee(totalWeight) {
   return 60;
 }
 
-function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
+function calculateAuthoritativeQuote(leadData, {version, rules:p}, travel, disabledVehicles=new Set()) {
   if (!leadData || typeof leadData !== 'object') {
     throw new Error('Quote details are required.');
   }
 
-  const totalMiles = parseFiniteNumber(leadData.totalMiles, 'Total miles');
-  if (totalMiles < 0 || totalMiles > 2500) {
-    throw new Error('Total miles must be between 0 and 2500.');
-  }
+  const {totalMiles}=travel;
+  const fees=p.fees;
 
   const stopsData = leadData.stopsData;
   if (!Array.isArray(stopsData) || stopsData.length < 2) {
@@ -280,24 +220,10 @@ function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
   const totalWeight = shipmentProfile.totalWeight;
 
   const serviceDetails = leadData.serviceDetails || {};
-  const vehicleType = serviceDetails.vehicleType;
-  const mileageRate = QUOTE_RULES.vehicleRates[vehicleType];
-  if (!mileageRate) {
-    throw new Error('A valid vehicle type is required.');
-  }
-  if (disabledVehicles.has(vehicleType)) {
-    throw new Error(`${QUOTE_RULES.vehicleCapacities[vehicleType].label} is temporarily unavailable. Select another enabled vehicle or contact dispatch.`);
-  }
-
-  const vehicleFit = evaluateVehicleFit(vehicleType, shipmentProfile);
-  const recommendedVehicle = getVehicleRecommendation(shipmentProfile, disabledVehicles);
-  if (!vehicleFit.fits) {
-    const selectedLabel = QUOTE_RULES.vehicleCapacities[vehicleType].label;
-    const recommendationText = recommendedVehicle
-      ? ` Select ${QUOTE_RULES.vehicleCapacities[recommendedVehicle].label} or a larger compatible vehicle.`
-      : ' Contact dispatch for a custom equipment review.';
-    throw new Error(`${selectedLabel} is not compatible with this shipment: ${vehicleFit.reasons.join('; ')}.${recommendationText}`);
-  }
+  if(serviceDetails.vehicleType!==VAN || disabledVehicles.has(VAN))
+    throw new Error('Only the available ProMaster can be booked.');
+  const recommendedVehicle=VAN;
+  const [shipmentClass,vehicleMinimum,mileageRate]=classify(packagesData,shipmentProfile,p,isSelected(serviceDetails.fragileHandling));
 
   validateOperationalConsistency(stopsData, serviceDetails, shipmentProfile);
 
@@ -325,14 +251,14 @@ function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
         if (!Number.isInteger(stairFlights) || stairFlights < 1) {
           throw new Error('Stair flights must be a positive whole number when stairs are selected.');
         }
-        totalStairCost += stairFlights * QUOTE_RULES.stairFeePerFlight;
+        totalStairCost += stairFlights * fees.stairFeePerFlight;
       } else {
         // Legacy clients submit a destination floor; floor 2 equals one stair flight.
         const legacyFloor = parseFiniteNumber(stop?.floor, 'Floor number');
         if (!Number.isInteger(legacyFloor) || legacyFloor < 1) {
           throw new Error('Floor number must be a positive whole number when stairs are selected.');
         }
-        totalStairCost += Math.max(0, legacyFloor - 1) * QUOTE_RULES.stairFeePerFlight;
+        totalStairCost += Math.max(0, legacyFloor - 1) * fees.stairFeePerFlight;
       }
     }
   }
@@ -341,21 +267,21 @@ function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
   const urgency = schedule.serviceLevel;
 
   const mileageCost = totalMiles * mileageRate;
-  const weightCost = totalWeight * QUOTE_RULES.weightRate;
+  const weightCost = totalWeight * fees.weightRate;
 
   let servicesMultiplier = 1;
-  if (isSelected(serviceDetails.insideDelivery)) servicesMultiplier += 0.05;
+  if (isSelected(serviceDetails.insideDelivery)) servicesMultiplier += fees.inside/100;
   if (isSelected(serviceDetails.hazardousBio) || isSelected(serviceDetails.hazardous) || isSelected(serviceDetails.bioHazardous)) {
-    servicesMultiplier += 0.20;
+    servicesMultiplier += fees.hazardous/100;
   }
-  if (isSelected(serviceDetails.fragileHandling)) servicesMultiplier += 0.05;
+  if (isSelected(serviceDetails.fragileHandling)) servicesMultiplier += fees.fragile/100;
 
   const flatServiceFees = isSelected(serviceDetails.extraLaborer)
-    ? QUOTE_RULES.extraLaborerFee
+    ? fees.extraLaborerFee
     : 0;
-  const urgencyPremium = QUOTE_RULES.urgencyFees[urgency];
-  const afterHoursFee = schedule.afterHoursApplied ? QUOTE_RULES.lateNightFee : 0;
-  const additionalStopFee = Math.max(0, stopsData.length - 2) * QUOTE_RULES.additionalStopFee;
+  const urgencyPremium = fees[urgency];
+  const afterHoursFee = schedule.afterHoursApplied ? fees.lateNightFee : 0;
+  const additionalStopFee = Math.max(0, stopsData.length - 2) * fees.additionalStopFee;
   const baseCost = mileageCost + weightCost;
   const costAfterMultiplier = baseCost * servicesMultiplier;
   const subtotalBeforeMinimum =
@@ -366,12 +292,20 @@ function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
     urgencyPremium +
     afterHoursFee +
     additionalStopFee;
-  const vehicleMinimum = QUOTE_RULES.vehicleMinimums[vehicleType];
-  const minimumAdjustment = Math.max(0, vehicleMinimum - subtotalBeforeMinimum);
-  const totalCost = subtotalBeforeMinimum + minimumAdjustment;
+  const minimumAdjustment=Math.max(0,vehicleMinimum-subtotalBeforeMinimum);
+  const pickupFee=+((Math.max(0,travel.pickupMiles-p.includedPickup)*p.pickupRate).toFixed(2));
+  const wait=Number(serviceDetails.waitMinutes??0);
+  if(!Number.isInteger(wait)||wait<0||wait>480) throw new Error('Invalid wait time.');
+  const slot=ops.windowFor(serviceDetails,{...travel,drive:travel.drive+wait},stopsData.length,p);
+  const waitingFee=Math.max(0,wait-fees.includedWait)*fees.waitingPerMinute;
+  const subtotal=subtotalBeforeMinimum+minimumAdjustment+pickupFee+waitingFee+fees.toll;
+  const duration=(Date.parse(slot.end)-Date.parse(slot.start))/3600000;
+  const floor=Math.max(duration*fees.minPerHour,travel.driven*fees.minPerDrivenMile);
+  const totalCost=Math.max(subtotal,floor);
 
   return {
-    quoteVersion: QUOTE_VERSION,
+    quoteVersion:QUOTE_VERSION+'-'+version, shipmentClass, slot, quoteMinutes:p.quoteMinutes,
+    pickupMiles:+travel.pickupMiles.toFixed(2),
     total: Number(Math.max(0, totalCost).toFixed(2)),
     totalMiles: Number(totalMiles.toFixed(2)),
     totalWeight: Number(totalWeight.toFixed(2)),
@@ -382,6 +316,7 @@ function calculateAuthoritativeQuote(leadData, disabledVehicles = new Set()) {
     serviceWindowHours: schedule.windowHours,
     afterHoursApplied: schedule.afterHoursApplied,
     breakdown: {
+      pickupFee, waitingFee, toll:fees.toll, operatingMinimum:+(totalCost-subtotal).toFixed(2),
       mileageCost: Number(mileageCost.toFixed(2)),
       weightCost: Number(weightCost.toFixed(2)),
       servicesMultiplier: Number(servicesMultiplier.toFixed(2)),
@@ -446,7 +381,11 @@ app.post('/stripe-webhook', express.raw({ type: 'application/json' }), async (re
     console.warn('Stripe webhook signature verification failed:', error.message);
     return res.status(400).send('Invalid Stripe webhook signature.');
   }
-
+  return processEvent(event,res);
+});
+async function processEvent(event,res){
+  try {await booking.lifecycle(pool,event);}
+  catch (err) {console.error('Booking event retry',err.message);return res.sendStatus(500);}
   if (!['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
     return res.status(200).json({ received: true, ignored: true });
   }
@@ -466,7 +405,7 @@ app.post('/stripe-webhook', express.raw({ type: 'application/json' }), async (re
   let bookingLead;
   let duplicate = false;
   let notificationAlreadySent = false;
-  const paidAt = new Date((session.created || Math.floor(Date.now() / 1000)) * 1000).toISOString();
+  const paidAt = new Date((event.created || Math.floor(Date.now() / 1000)) * 1000).toISOString();
   try {
     await client.query('BEGIN');
     const eventInsert = await client.query(
@@ -506,6 +445,11 @@ app.post('/stripe-webhook', express.raw({ type: 'application/json' }), async (re
         throw new Error(`No calculated quote was found for ${quoteId}.`);
       }
 
+      if(!await booking.paid(client,bookingLead,session)) {
+        await client.query('UPDATE stripe_webhook_events SET notification_sent_at=now() WHERE event_id=$1',[event.id]);
+        await client.query('COMMIT');
+        return res.json({received:true,duplicate:true});
+      }
       await client.query(
         `UPDATE leads
          SET booking_status = 'BOOKED', payment_status = 'PAID',
@@ -565,7 +509,31 @@ app.post('/stripe-webhook', express.raw({ type: 'application/json' }), async (re
   }
 
   return res.status(200).json({ received: true, duplicate });
-});
+}
+
+// Stripe can deliver events late. Check the provider before releasing a
+// linked slot. Unlinked sessions have never had a URL returned to the user.
+async function reconcileHolds(){
+  const rows=(await pool.query("SELECT quote_id,session_id FROM xn_slots WHERE state='HELD' AND expires_at<=now() ORDER BY expires_at LIMIT 50")).rows;
+  for(const row of rows){
+    try{
+      if(!row.session_id){
+        await pool.query("UPDATE xn_slots SET state='EXPIRED' WHERE quote_id=$1 AND state='HELD' AND session_id IS NULL",[row.quote_id]);
+        continue;
+      }
+      const session=await stripe.checkout.sessions.retrieve(row.session_id);
+      if(session.status==='expired'){
+        await booking.lifecycle(pool,{type:'checkout.session.expired',id:'expiry-'+session.id,data:{object:session}});
+      } else if(session.payment_status==='paid'){
+        const event={type:'checkout.session.completed',id:'recovered-'+session.id,data:{object:session}};
+        const result={status(code){this.code=code;return this;},json(){},send(){},sendStatus(code){this.code=code;}};
+        await processEvent(event,result);
+        if(result.code!==200) console.error('Manual reconciliation needed',row.quote_id);
+      }
+    }catch(e){console.error('Will retry reservation reconciliation',row.quote_id,e.message);}
+  }
+}
+
 
 app.use(express.json()); // To parse JSON request bodies
 
@@ -582,7 +550,7 @@ const pool = new Pool({
 });
 
 // Test the database connection on startup
-pool.query('SELECT NOW()', (err, res) => {
+if(require.main===module) pool.query('SELECT NOW()', (err, res) => {
   if (err) {
     console.error('Error connecting to PostgreSQL database:', err);
   } else {
@@ -632,6 +600,7 @@ async function ensureLeadsTableExists() {
     );
   `;
   try {
+    await ops.init(pool);
     await pool.query(createTableQuery);
     await pool.query('ALTER TABLE leads ADD COLUMN IF NOT EXISTS special_notes TEXT;');
     await pool.query('ALTER TABLE leads ADD COLUMN IF NOT EXISTS delivery_date VARCHAR(50);');
@@ -685,7 +654,7 @@ async function getVehicleAvailability() {
   const result = await pool.query(
     `SELECT vehicle_type, vehicle_label, enabled, updated_at
      FROM vehicle_availability
-     ORDER BY array_position($1::text[], vehicle_type)`,
+     WHERE vehicle_type=ANY($1::text[]) ORDER BY vehicle_type`,
     [QUOTE_RULES.vehicleCapacityOrder]
   );
   return result.rows.map(row => ({
@@ -698,7 +667,7 @@ async function getVehicleAvailability() {
 
 async function getDisabledVehicles() {
   const availability = await getVehicleAvailability();
-  return new Set(availability.filter(vehicle => !vehicle.enabled).map(vehicle => vehicle.vehicleType));
+  return new Set(availability.some(v=>v.enabled&&v.vehicleType===VAN)?[]:[VAN]);
 }
 
 function adminTokenMatches(req) {
@@ -763,7 +732,7 @@ async function logLeadDataToDB(leadData, logType = "CalculatedQuote") {
   const pickupTime = leadData.serviceDetails?.pickupTime || null;
   const deliveryDate = leadData.serviceDetails?.deliveryDate || null;
   const deliveryTime = leadData.serviceDetails?.deliveryTime || null;
-  const urgency = leadData.serviceDetails?.urgency || null;
+  const urgency = leadData.verification?.serviceLevel || leadData.serviceDetails?.urgency || null;
   const specialNotes = leadData.serviceDetails?.specialNotes || null;
   const insideDelivery = leadData.serviceDetails?.insideDelivery || false;
   const hazardous = leadData.serviceDetails?.hazardousBio || leadData.serviceDetails?.hazardous || false;
@@ -860,11 +829,67 @@ app.put('/admin/vehicle-availability/:vehicleType', requireVehicleAdmin, async (
   }
 });
 
-// --- Authoritative quote endpoint (no logging or payment side effects) ---
+ops.admin(app,pool,requireVehicleAdmin);
+function quoteInput(body={}) {
+  const {contactDetails,packagesData,stopsData,serviceDetails,totalMiles,calculatedQuote,quoteId}=body;
+  return {contactDetails,packagesData,stopsData,serviceDetails,totalMiles,calculatedQuote,quoteId};
+}
+// Reuse only identical server-verified routes during the wizard. Always
+// request a fresh route before accepting payment.
+const previewTrips=new Map();
+async function travelFor(stops,policy,fresh=false){
+  if(!Array.isArray(stops)||stops.some(s=>typeof s?.address!=='string'))throw new Error('Check your stop addresses.');
+  const key=JSON.stringify([policy.version,stops.map(s=>s.address)]);
+  const now=Date.now();
+  for(const [k,item] of previewTrips) if(item.until<=now) previewTrips.delete(k);
+  if(!fresh && previewTrips.has(key)) return previewTrips.get(key).trip;
+  const trip=await route(stops,policy.rules);
+  if(previewTrips.size>=200)previewTrips.delete(previewTrips.keys().next().value);
+  previewTrips.set(key,{trip,until:now+120000});
+  return trip;
+}
+app.post('/check-route',async(req,res)=>{
+  try {
+    const policy=await ops.current(pool);
+    const trip=await travelFor(req.body.stopsData,policy);
+    const p=policy.rules;
+    res.json({miles:+trip.totalMiles.toFixed(2),pickupFee:+(Math.max(0,trip.pickupMiles-p.includedPickup)*p.pickupRate).toFixed(2)});
+  }catch(e){res.status(422).json({message:e.message});}
+});
+async function verify(input,exclude=null) {
+  const policy=await ops.current(pool);
+  const trip=await travelFor(input.stopsData,policy,exclude!==null);
+  const quote=calculateAuthoritativeQuote(input,policy,trip,await getDisabledVehicles());
+  const busy=await pool.query(`SELECT 1 FROM xn_slots WHERE state IN ('HELD','PAID')
+    AND quote_id IS DISTINCT FROM $3 AND window_span && tstzrange($1,$2,'[)')`,
+    [quote.slot.start,quote.slot.end,exclude]);
+  if(busy.rowCount) throw new Error('Van already reserved. Choose a different pickup time.');
+  return quote;
+}
+app.get('/service-policy',async(req,res)=>{
+  const {rules:p}=await ops.current(pool);
+  res.json({maxBaseMiles:p.maxBaseMiles,
+    pickupRate:p.pickupRate,includedPickup:p.includedPickup});
+});
+app.get('/booking-status',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const row=(await pool.query("SELECT quote_id,booking_status,payment_status,(SELECT checkout_url FROM xn_slots WHERE session_id=$1 AND state='HELD' AND expires_at>now()) AS resume FROM leads WHERE stripe_session_id=$1 AND log_type='CalculatedQuote'",[String(req.query.session_id||'')])).rows[0];
+  res.json(row||{booking_status:'PENDING'});
+});
+app.post('/cancel-checkout',async(req,res)=>{
+  const id=String(req.body.sessionId||'');
+  if(!/^cs_(test|live)_[a-zA-Z0-9]+$/.test(id)) return res.sendStatus(400);
+  const held=await pool.query("SELECT 1 FROM xn_slots WHERE state='HELD' AND session_id=$1",[id]);
+  if(!held.rowCount) return res.sendStatus(409);
+  const session=await stripe.checkout.sessions.expire(id);
+  if(session.status!=='expired') return res.sendStatus(409);
+  await booking.lifecycle(pool,{id:'cancel-'+id,type:'checkout.session.expired',data:{object:session}});
+  res.json({cancelled:true});
+});
 app.post('/calculate-quote', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const quote = calculateAuthoritativeQuote(req.body, await getDisabledVehicles());
+    const quote = await verify(req.body);
     return res.status(200).json({
       status: 'success',
       quote,
@@ -882,7 +907,7 @@ app.post('/calculate-quote', async (req, res) => {
 // --- API Endpoint for Logging Calculated Quotes ---
 app.post('/log-calculated-quote', async (req, res) => {
   console.log(`POST /log-calculated-quote received at ${new Date().toISOString()}`);
-  const leadData = req.body;
+  const leadData = quoteInput(req.body);
 
   if (!leadData || !leadData.contactDetails) {
     return res.status(400).json({ status: 'error', message: 'Incomplete lead data received.' });
@@ -893,30 +918,17 @@ app.post('/log-calculated-quote', async (req, res) => {
 
   let authoritativeQuote;
   try {
-    authoritativeQuote = calculateAuthoritativeQuote(leadData, await getDisabledVehicles());
+    authoritativeQuote = await verify(leadData);
   } catch (error) {
     console.warn('Invalid quote details received for logging:', error.message);
     return res.status(422).json({ status: 'error', message: error.message });
   }
 
-  const submittedQuote = Number(leadData.calculatedQuote);
-  if (Number.isFinite(submittedQuote) && Math.abs(submittedQuote - authoritativeQuote.total) > 0.01) {
-    console.warn('Browser quote did not match the server quote.', {
-      submittedQuote,
-      authoritativeQuote: authoritativeQuote.total,
-    });
-  }
-
+  if (leadData.calculatedQuote!==authoritativeQuote.total || req.body.quoteVersion!==authoritativeQuote.quoteVersion)
+    return res.status(409).json({message:'Quote changed. Please recalculate.'});
   const verifiedLeadData = {
-    ...leadData,
-    quoteId: generateQuoteId(),
-    serviceDetails: {
-      ...(leadData.serviceDetails || {}),
-      urgency: authoritativeQuote.serviceLevel,
-      urgencyLabel: authoritativeQuote.serviceLabel,
-      afterHoursApplied: authoritativeQuote.afterHoursApplied,
-      serviceWindowHours: authoritativeQuote.serviceWindowHours,
-    },
+    ...leadData, quoteId:generateQuoteId(), verification:authoritativeQuote,
+    expiresAt:new Date(Date.now()+authoritativeQuote.quoteMinutes*60000).toISOString(),
     totalMiles: authoritativeQuote.totalMiles,
     calculatedQuote: authoritativeQuote.total,
   };
@@ -952,7 +964,7 @@ app.post('/log-calculated-quote', async (req, res) => {
 // --- API Endpoint for Creating Stripe Checkout Session AND Logging Lead ---
 app.post('/create-checkout-session', async (req, res) => {
   console.log(`POST /create-checkout-session received at ${new Date().toISOString()}`);
-  const leadData = req.body;
+  const leadData = quoteInput(req.body);
 
   if (
     !leadData ||
@@ -968,46 +980,23 @@ app.post('/create-checkout-session', async (req, res) => {
 
   let authoritativeQuote;
   try {
-    authoritativeQuote = calculateAuthoritativeQuote(leadData, await getDisabledVehicles());
+    authoritativeQuote = await verify(leadData,leadData.quoteId);
   } catch (error) {
     console.warn('Invalid quote details received for checkout:', error.message);
     return res.status(422).json({ error: error.message });
   }
 
-  const submittedQuote = Number(leadData.calculatedQuote);
-  if (Number.isFinite(submittedQuote) && Math.abs(submittedQuote - authoritativeQuote.total) > 0.01) {
-    console.warn('Browser quote did not match the server quote.', {
-      submittedQuote,
-      authoritativeQuote: authoritativeQuote.total,
-    });
-  }
-
-  const quoteId = String(leadData.quoteId || '').trim().toUpperCase();
-  if (!/^XN-\d{8}-[A-F0-9]{6}$/.test(quoteId)) {
-    return res.status(409).json({ error: 'Please recalculate the quote before booking.' });
-  }
-
+  if (!/^XN-\d{8}-[A-F0-9]{6}$/.test(leadData.quoteId||'')) return res.status(409).json({error:'Recalculate before payment.'});
+  const YOUR_DOMAIN=process.env.YOUR_WEBSITE_URL?.replace(/\/$/,'');
+  if(!YOUR_DOMAIN || !process.env.STRIPE_WEBHOOK_SECRET) return res.status(503).json({error:'Checkout temporarily unavailable.'});
+  const quoteId=String(leadData.quoteId||'');
+  let hold;
   try {
-    const quoteRecord = await pool.query(
-      `SELECT contact_email, calculated_quote
-       FROM leads
-       WHERE quote_id = $1 AND log_type = 'CalculatedQuote'
-       ORDER BY id DESC LIMIT 1`,
-      [quoteId]
-    );
-    const savedQuote = quoteRecord.rows[0];
-    const emailMatches = savedQuote &&
-      String(savedQuote.contact_email || '').toLowerCase() === String(leadData.contactDetails.email || '').toLowerCase();
-    const amountMatches = savedQuote &&
-      Math.abs(Number(savedQuote.calculated_quote) - authoritativeQuote.total) <= 0.01;
-    if (!emailMatches || !amountMatches) {
-      return res.status(409).json({ error: 'This quote could not be matched. Please recalculate it before booking.' });
-    }
-  } catch (databaseError) {
-    console.error('Unable to verify quote correlation before checkout:', databaseError);
-    return res.status(503).json({ error: 'The quote could not be verified for booking. Please try again.' });
+    hold=await booking.reserve(pool,quoteId,leadData,authoritativeQuote);
+    if(hold.checkout_url) return res.json({url:hold.checkout_url,quoteId});
+  } catch(err) {
+    return res.status(409).json({error:err.code?'Time no longer available. Recalculate.':err.message});
   }
-
   const verifiedLeadData = {
     ...leadData,
     quoteId,
@@ -1031,12 +1020,9 @@ app.post('/create-checkout-session', async (req, res) => {
   const firstStopAddress = String(verifiedLeadData.stopsData[0]?.address || '');
   const orderSummary = `Delivery Quote: ${verifiedLeadData.stopsData.length} stops (${authoritativeQuote.totalMiles.toFixed(1)} miles). Pickup: ${verifiedLeadData.serviceDetails.pickupDate || 'N/A'} at ${verifiedLeadData.serviceDetails.pickupTime || 'N/A'}. Vehicle: ${verifiedLeadData.serviceDetails.vehicleType || 'N/A'}. First Stop: ${firstStopAddress.substring(0, 50)}${firstStopAddress.length > 50 ? '...' : ''}.`.substring(0, 200);
 
-  const YOUR_DOMAIN = process.env.YOUR_WEBSITE_URL;
-  if (!YOUR_DOMAIN || YOUR_DOMAIN === 'http://temp.com') {
-    console.error('CRITICAL: YOUR_WEBSITE_URL environment variable is not set correctly in Render for redirects!');
-  }
-  const successUrl = `${YOUR_DOMAIN || 'https://your-default-success-url.com'}/payment-success.html?session_id={CHECKOUT_SESSION_ID}`;
-  const cancelUrl = YOUR_DOMAIN || 'https://your-default-cancel-url.com';
+
+  const successUrl=YOUR_DOMAIN+'/payment-success.html?session_id={CHECKOUT_SESSION_ID}';
+  const cancelUrl=successUrl+'&cancel=1';
 
   try {
     const session = await stripe.checkout.sessions.create({
@@ -1055,28 +1041,16 @@ app.post('/create-checkout-session', async (req, res) => {
       mode: 'payment',
       success_url: successUrl,
       cancel_url: cancelUrl,
-      customer_email: customerEmail || undefined,
+      customer_email:customerEmail,
+      payment_intent_data:{description:'Xpedite Now booking '+quoteId,receipt_email:customerEmail,metadata:{quote_id:quoteId}},
+      expires_at:Math.floor(+hold.expires_at/1000),
       client_reference_id: quoteId,
       metadata: {
         quote_id: quoteId,
         vehicle_type: String(verifiedLeadData.serviceDetails.vehicleType || '').substring(0, 100),
       },
-    });
-    console.log('Stripe Session Created:', session.id);
-    try {
-      await logLeadDataToDB({
-        ...verifiedLeadData,
-        stripeSessionId: session.id,
-      }, 'CheckoutAttempt');
-      await pool.query(
-        `UPDATE leads
-         SET booking_status = 'CHECKOUT_STARTED', stripe_session_id = $1
-         WHERE quote_id = $2 AND log_type = 'CalculatedQuote'`,
-        [session.id, quoteId]
-      );
-    } catch (logError) {
-      console.error('Stripe Checkout was created, but its database correlation failed:', logError);
-    }
+    },{idempotencyKey:'xn-'+quoteId});
+    await booking.attach(pool,quoteId,session);
     return res.json({
       url: session.url,
       calculatedQuote: authoritativeQuote.total,
@@ -1084,8 +1058,8 @@ app.post('/create-checkout-session', async (req, res) => {
       quoteId,
     });
   } catch (stripeError) {
-    console.error('Stripe API Error:', stripeError);
-    return res.status(500).json({ error: `Failed to create payment session: ${stripeError.message}` });
+    console.error('Checkout failed for', quoteId, stripeError.type || stripeError.code);
+    return res.status(500).json({error:'Checkout could not start. Retry the same quote or contact dispatch.'});
   }
 });
 
@@ -1096,8 +1070,13 @@ app.get('/', (req, res) => {
 
 // Start the server
 const PORT = process.env.PORT || 10000;
-ensureLeadsTableExists()
-  .then(() => app.listen(PORT, () => console.log(`Backend server listening on port ${PORT}`)))
+module.exports={app,pool,stripe,reconcileHolds,ensureLeadsTableExists,calculateAuthoritativeQuote};
+if(require.main===module) ensureLeadsTableExists()
+  .then(()=>{
+    const sweep=()=>reconcileHolds().catch(error=>console.error('Reservation reconciliation failed',error.message));
+    sweep();
+    setInterval(sweep,60000).unref();
+    return app.listen(PORT, () => console.log(`Backend server listening on port ${PORT}`));})
   .catch(error => {
     console.error('Failed to initialize the quote database; backend was not started:', error);
     process.exitCode = 1;

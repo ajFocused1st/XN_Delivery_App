@@ -138,6 +138,7 @@ function buildOperationalMessage(leadData, leadId, bookingDetails = null) {
     `Delivery Date: ${formatDateTime(services.deliveryDate, services.deliveryTime)}`,
     `Urgency: ${serviceLabel}${services.afterHoursApplied ? ' + Late Night' : ''}`,
     ...formatStopLines(stops),
+    ...(leadData.verification ? ['Class: '+leadData.verification.shipmentClass+' | Pickup: $'+leadData.verification.breakdown.pickupFee.toFixed(2)] : []),
     `Freight: ${formatPiecesAndWeight(packages)}`,
     `Handling: ${formatHandling(stops) || 'Unavailable'}`,
     `Extras: ${formatExtras(services)}`,

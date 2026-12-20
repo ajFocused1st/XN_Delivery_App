@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Xpedite Now | Booking status</title>
+    <style>
+      body {
+        font: 17px/1.5 system-ui;
+        color: #152e54;
+        background: #eff5fb;
+      }
+      main {
+        max-width: 32rem;
+        margin: 10vh auto;
+        background: white;
+        border-radius: 20px;
+        padding: 2rem;
+      }
+      h1 {
+        font-size: 1.5rem;
+      }
+      a,
+      button {
+        display: inline-block;
+        padding: 12px;
+        background: #153e79;
+        color: white;
+        border: 0;
+        border-radius: 8px;
+        text-decoration: none;
+        font: inherit;
+        margin: 5px 0;
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <strong>XPEDITE NOW</strong>
+      <h1 id="status" role="status">Checking booking…</h1>
+      <p id="info">Please wait for confirmation before starting another payment.</p>
+      <button id="resume" hidden>Resume payment</button>
+      <button id="cancel" hidden>Cancel reservation and edit quote</button>
+      <a id="home" href="./" hidden>Get another quote</a>
+    </main>
+    <script src="runtime.js"></script>
+    <script>
+      const api = window.XN_API;
+      const id = new URLSearchParams(location.search).get('session_id');
+      const el = (name) => document.getElementById(name);
+      async function check(n = 0) {
+        try {
+          const result = await fetch(api + '/booking-status?session_id=' + encodeURIComponent(id)).then(
+            (r) => r.json(),
+          );
+          if (result.booking_status === 'BOOKED' && result.payment_status === 'PAID') {
+            el('status').textContent = 'Booking confirmed · ' + result.quote_id;
+            el('info').textContent = 'Payment received. Save your booking number for dispatch.';
+            sessionStorage.removeItem('xnDraft');
+            el('home').hidden = false;
+            return;
+          }
+          if (result.booking_status === 'CHECKOUT_STARTED' && location.search.includes('cancel=1')) {
+            el('status').textContent = 'Checkout paused';
+            el('info').textContent =
+              'Your van reservation is temporary. Resume payment or release the time to edit your quote.';
+            el('cancel').hidden = false;
+            el('resume').hidden = !result.resume;
+            el('resume').onclick = () => location.assign(result.resume);
+            return;
+          }
+          if (['EXPIRED', 'FAILED', 'CANCELLED'].includes(result.booking_status)) {
+            el('status').textContent = 'Booking closed';
+            el('info').textContent = 'Status · ' + result.payment_status;
+            el('home').hidden = false;
+            el('home').href = './?restore=1';
+            return;
+          }
+        } catch {}
+        if (n < 10) setTimeout(() => check(n + 1), 2500);
+        else {
+          el('status').textContent = 'Confirmation pending';
+          el('info').textContent =
+            'Refresh to check again or call (813) 575-0387 before making another payment.';
+        }
+      }
+      el('cancel').onclick = async () => {
+        try {
+          const r = await fetch(api + '/cancel-checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: id }),
+          });
+          if (r.ok) return location.assign('./?restore=1');
+        } catch {}
+        el('info').textContent = 'Could not release this reservation. Refresh to check payment status.';
+      };
+      check();
+    </script>
+  </body>
+</html>
