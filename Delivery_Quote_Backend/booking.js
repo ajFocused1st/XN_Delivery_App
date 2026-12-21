@@ -53,10 +53,17 @@ async function reserve(db, id, input, quote) {
     const latest = (await c.query('SELECT max(version) AS version FROM xn_policies')).rows[0].version;
     if (quote.quoteVersion !== 'xn-v2-' + latest)
       throw new Error('Rates changed. Recalculate before booking.');
+    // A hold that never reached a customer (no Stripe session attached) is
+    // renewed when it is released or too short for Stripe's 30 minute
+    // minimum, so a failed checkout start can be retried with the same quote.
+    // Reactivating it is still subject to the overlap constraint.
     await c.query(
       `INSERT INTO xn_slots(quote_id,window_span,state,expires_at,amount)
       VALUES ($1,tstzrange($2,$3,'[)'),'HELD',date_trunc('second',now())+interval '32 minutes',$4)
-      ON CONFLICT(quote_id) DO NOTHING`,
+      ON CONFLICT(quote_id) DO UPDATE SET state='HELD',expires_at=EXCLUDED.expires_at,
+        window_span=EXCLUDED.window_span,amount=EXCLUDED.amount
+      WHERE xn_slots.session_id IS NULL AND (xn_slots.state='EXPIRED'
+        OR (xn_slots.state='HELD' AND xn_slots.expires_at<now()+interval '31 minutes'))`,
       [id, start, end, amount],
     );
     const slot = (
@@ -82,8 +89,9 @@ async function attach(db, id, session) {
     await c.query('SELECT id FROM leads WHERE quote_id=$1 FOR UPDATE', [id]);
     const result = await c.query(
       `UPDATE xn_slots SET session_id=$2,checkout_url=$3
-      WHERE quote_id=$1 AND state='HELD' AND (session_id IS NULL OR session_id=$2)`,
-      [id, session.id, session.url],
+      WHERE quote_id=$1 AND state='HELD' AND (session_id IS NULL OR session_id=$2)
+        AND expires_at=to_timestamp($4) AND expires_at>now()`,
+      [id, session.id, session.url, session.expires_at],
     );
     if (!result.rowCount) throw new Error('Checkout closed.');
     await c.query(
@@ -94,6 +102,9 @@ async function attach(db, id, session) {
 }
 
 // Caller holds the lead row lock. Never reinstate a released reservation.
+// Returns false for an already processed payment, 'booked' when the held
+// slot became paid, or 'review' when money arrived after the hold was
+// released. A review keeps the payment on record without promising a time.
 async function paid(c, lead, session) {
   const id = lead.quote_id;
   if (
@@ -115,9 +126,15 @@ async function paid(c, lead, session) {
       WHERE quote_id=$1 AND state='HELD' AND amount=$4 AND (session_id IS NULL OR session_id=$2)`,
       [id, session.id, session.payment_intent, session.amount_total],
     );
-    if (!result.rowCount) throw new Error('Payment requires dispatch reconciliation for ' + id);
+    if (!result.rowCount) {
+      await c.query(
+        "UPDATE xn_slots SET session_id=COALESCE(session_id,$2),intent=$3,checkout_url=NULL WHERE quote_id=$1 AND state NOT IN ('HELD','PAID')",
+        [id, session.id, session.payment_intent],
+      );
+      return 'review';
+    }
   }
-  return true;
+  return 'booked';
 }
 
 async function lifecycle(db, event) {
@@ -155,7 +172,8 @@ async function lifecycle(db, event) {
       if (refund && o.metadata?.quote_id) throw new Error('Waiting for paid booking.');
       return;
     }
-    if (lead.payment_status === 'REFUNDED' || (!refund && lead.payment_status === 'PAID')) return;
+    if (lead.payment_status === 'REFUNDED' ||
+        (!refund && ['PAID', 'PARTIAL_REFUND'].includes(lead.payment_status))) return;
     if (refund && lead.payment_status !== 'PAID' && lead.payment_status !== 'PARTIAL_REFUND')
       throw new Error('Waiting for payment.');
     const release = state !== 'PARTIAL_REFUND';

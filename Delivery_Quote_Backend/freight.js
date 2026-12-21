@@ -11,10 +11,13 @@ function orientations([x, y, z], position) {
   return [...upright, [x, z, y], [y, z, x], [z, x, y], [z, y, x]];
 }
 
-// A positive result is a non-overlapping layout. A failed bounded
-// search is inconclusive. Each shelf must fit fully on its supporting box.
+// Returns true for a non-overlapping layout, false when the search finished
+// without one, and null when the step budget ran out first (inconclusive).
+// Each shelf must fit fully on its supporting box.
 function pack(items, space) {
   let budget = 6000;
+  const fits = visit(0, [space]);
+  return fits || budget >= 0 ? fits : null;
   function visit(i, free) {
     if (i === items.length) return true;
     const item = items[i];
@@ -48,13 +51,13 @@ function pack(items, space) {
     }
     return false;
   }
-  return visit(0, [space]);
 }
 
 function classify(packages, profile, policy, fragile) {
   if (!policy.vanApproved)
     throw new Error('Van clearance needs dispatch verification. Contact dispatch.');
-  if (profile.totalWeight > policy.payload || profile.totalVolumeCubicFeet > 420)
+  const maxVolume = policy.tiers.at(-1)[4];
+  if (profile.totalWeight > policy.payload || profile.totalVolumeCubicFeet > maxVolume)
     throw new Error('Shipment exceeds the available van capacity.');
   let minimum = 0;
   const items = [];
@@ -85,14 +88,16 @@ function classify(packages, profile, policy, fragile) {
   }
   items.sort((a, b) => Number(b.floor) - Number(a.floor) || b.long - a.long);
   if (!pack(items, policy.van)) throw new Error('Combined package fit needs dispatch review.');
-  const tier = policy.tiers.find(
-    ([, , , weight, volume, ...size], i) =>
-      i >= minimum &&
-      profile.totalWeight <= weight &&
-      profile.totalVolumeCubicFeet <= volume &&
-      pack(items, size),
-  );
-  if (!tier) throw new Error('Shipment requires a custom quote.');
-  return tier;
+  // Never charge a higher tier only because the search ran out of steps on a
+  // cheaper one: an inconclusive result goes to dispatch review instead.
+  for (const [i, tier] of policy.tiers.entries()) {
+    const [, , , weight, volume, ...size] = tier;
+    if (i < minimum || profile.totalWeight > weight || profile.totalVolumeCubicFeet > volume)
+      continue;
+    const fits = pack(items, size);
+    if (fits) return tier;
+    if (fits === null) throw new Error('Shipment class needs dispatch review.');
+  }
+  throw new Error('Shipment requires a custom quote.');
 }
 module.exports = { VAN, classify, pack };

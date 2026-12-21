@@ -181,3 +181,63 @@ test('approved boundary and independent rear opening and wheel-well limits', () 
   assert.throws(() => quote({ ...upright, height: 70.6 }), /cargo or door/);
   assert.throws(() => quote(upright, {}, { door: [54, 70.5] }), /cargo or door/);
 });
+
+test('packing search distinguishes fit, no fit and an exhausted search', () => {
+  const cube = { options: [[10, 10, 10]], floor: true };
+  assert.equal(pack(Array(25).fill(cube), [50, 50, 10]), true);
+  assert.equal(pack([cube, cube], [10, 10, 10]), false);
+  assert.equal(pack(Array(26).fill(cube), [50, 50, 10]), null);
+});
+
+test('an exhausted search on a cheaper class goes to review instead of a higher price', () => {
+  const { classify } = require('./freight');
+  const tiers = rules.tiers.map((t) => [...t]);
+  tiers[0] = ['Small Parcel', 35, 2.5, 3500, 420, 50, 50, 10];
+  const pkgs = [{ length: 10, width: 10, height: 10, unit: 'inches', qty: 26, noStack: true, desc: 'box' }];
+  assert.throws(
+    () => classify(pkgs, { totalWeight: 26, totalVolumeCubicFeet: 15 }, { ...rules, tiers }),
+    /Shipment class needs dispatch review/,
+  );
+});
+
+test('total volume limit comes from the largest configured class', () => {
+  const { classify } = require('./freight');
+  const tiers = rules.tiers.map((t) => [...t]);
+  tiers[4][4] = 300;
+  const pkgs = [{ length: 10, width: 10, height: 10, unit: 'inches', qty: 1, desc: 'box' }];
+  assert.throws(
+    () => classify(pkgs, { totalWeight: 10, totalVolumeCubicFeet: 301 }, { ...rules, tiers }),
+    /exceeds the available van capacity/,
+  );
+});
+
+test('payment after a released hold is kept for dispatch review', async () => {
+  const { paid } = require('./booking');
+  const queries = [];
+  const client = {
+    async query(sql) {
+      queries.push(sql);
+      return { rowCount: 0, rows: [] };
+    },
+  };
+  const lead = {
+    quote_id: 'XN-20350110-ABCDEF',
+    calculated_quote: '75',
+    stripe_session_id: 'cs_test_1',
+    lead_payload: { verification: {} },
+  };
+  const session = { id: 'cs_test_1', currency: 'usd', amount_total: 7500, payment_intent: 'pi_1' };
+  assert.equal(await paid(client, lead, session), 'review');
+  assert.match(queries.at(-1), /state NOT IN \('HELD','PAID'\)/);
+  client.query = async () => ({ rowCount: 1, rows: [] });
+  assert.equal(await paid(client, lead, session), 'booked');
+  assert.equal(await paid(client, { ...lead, payment_status: 'PAID' }, session), false);
+  await assert.rejects(paid(client, lead, { ...session, amount_total: 1 }), /mismatch/);
+});
+
+test('dispatch alert flags a paid booking without a held time', () => {
+  const { buildBookingNotification } = require('./pushover');
+  const lead = { calculatedQuote: 75, serviceDetails: { vehicleType: VAN } };
+  assert.match(buildBookingNotification(lead, { needsReview: true }).title, /^PAID - TIME NOT HELD/);
+  assert.match(buildBookingNotification(lead, {}).title, /^LOAD PAID & BOOKED/);
+});

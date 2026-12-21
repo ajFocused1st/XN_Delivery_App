@@ -348,6 +348,7 @@ const allowedOrigins = new Set([
   normalizeOrigin(process.env.YOUR_WEBSITE_URL),
   normalizeOrigin(process.env.FRONTEND_URL),
   'https://delivery-quote-frontend.onrender.com',
+  'https://quote.xpeditenow.com',
   'https://xpeditenow.com',
   'https://www.xpeditenow.com',
   'http://localhost:3000',
@@ -445,19 +446,26 @@ async function processEvent(event,res){
         throw new Error(`No calculated quote was found for ${quoteId}.`);
       }
 
-      if(!await booking.paid(client,bookingLead,session)) {
+      const outcome=await booking.paid(client,bookingLead,session);
+      if(!outcome) {
         await client.query('UPDATE stripe_webhook_events SET notification_sent_at=now() WHERE event_id=$1',[event.id]);
         await client.query('COMMIT');
         return res.json({received:true,duplicate:true});
       }
+      // A late payment whose hold was released is kept and flagged for
+      // dispatch instead of failing the webhook, so Stripe stops retrying and
+      // dispatch is alerted to confirm a time or refund.
+      const bookingStatus=outcome==='review'?'DISPATCH_REVIEW':'BOOKED';
       await client.query(
         `UPDATE leads
-         SET booking_status = 'BOOKED', payment_status = 'PAID',
+         SET booking_status = $5, payment_status = 'PAID',
              stripe_session_id = $1, stripe_payment_intent_id = $2, paid_at = $3
          WHERE quote_id = $4`,
-        [session.id, session.payment_intent || null, paidAt, quoteId]
+        [session.id, session.payment_intent || null, paidAt, quoteId, bookingStatus]
       );
+      bookingLead={...bookingLead,booking_status:bookingStatus};
       await client.query('COMMIT');
+      if(outcome==='review') console.error('Paid after reservation release; dispatch review needed',quoteId);
     }
   } catch (error) {
     await client.query('ROLLBACK');
@@ -488,6 +496,7 @@ async function processEvent(event,res){
         stripeSessionId: session.id,
         paymentIntentId: session.payment_intent || null,
         paidAt,
+        needsReview: bookingLead.booking_status === 'DISPATCH_REVIEW',
       });
       await pool.query(
         `UPDATE stripe_webhook_events
@@ -1049,7 +1058,7 @@ app.post('/create-checkout-session', async (req, res) => {
         quote_id: quoteId,
         vehicle_type: String(verifiedLeadData.serviceDetails.vehicleType || '').substring(0, 100),
       },
-    },{idempotencyKey:'xn-'+quoteId});
+    },{idempotencyKey:'xn-'+quoteId+'-'+Math.floor(+hold.expires_at/1000)});
     await booking.attach(pool,quoteId,session);
     return res.json({
       url: session.url,

@@ -116,7 +116,7 @@ async function run() {
   );
   const date = new Date(Date.UTC(2035, 0, 10 + policy.version));
   input.serviceDetails.pickupDate = input.serviceDetails.deliveryDate = date.toISOString().slice(0, 10);
-  const q = (await call('calculate-quote', input)).data.quote;
+  let q = (await call('calculate-quote', input)).data.quote;
   assert.equal(q.total, 75);
   assert.equal(q.totalMiles, 10);
   async function save() {
@@ -147,6 +147,10 @@ async function run() {
     'refund1',
   );
   assert.equal((await status()).payment_status, 'PARTIAL_REFUND');
+  await webhook('checkout.session.expired', session, 'lateExpiry');
+  assert.equal((await status()).payment_status, 'PARTIAL_REFUND');
+  assert.equal((await status()).booking_status, 'BOOKED');
+  assert.match((await pay(winner === a ? b : a)).data.error, /Van already reserved/);
   await webhook(
     'charge.refunded',
     { payment_intent: session.payment_intent, refunded: true },
@@ -189,6 +193,22 @@ async function run() {
     200,
   );
   assert.equal((await pay(old)).status, 409);
+  q = (await call('calculate-quote', input)).data.quote;
+  const retry = await save();
+  const create = stripe.checkout.sessions.create;
+  stripe.checkout.sessions.create = async () => { throw new Error('Simulated outage'); };
+  assert.equal((await pay(retry)).status, 500);
+  await pool.query('UPDATE xn_slots SET expires_at=now() WHERE quote_id=$1', [retry.quoteId]);
+  await reconcileHolds();
+  stripe.checkout.sessions.create = create;
+  assert.equal((await pay(retry)).status, 200);
+  const late = [...sessions.values()].at(-1);
+  await webhook('checkout.session.expired', late, 'released');
+  assert.equal((await webhook(paid, late, 'latePaid')).status, 200);
+  const review = (await call('booking-status?session_id=' + late.id, null, {}, 'GET')).data;
+  assert.equal(review.payment_status, 'PAID');
+  assert.equal(review.booking_status, 'DISPATCH_REVIEW');
+  assert.equal((await call('calculate-quote', input)).status, 200);
   console.log('Integration checks passed');
   if (process.env.XN_BROWSER) await require('./browser-check.cjs')(http, input);
 }

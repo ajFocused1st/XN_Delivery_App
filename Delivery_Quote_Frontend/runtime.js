@@ -4,7 +4,7 @@
 const stagingMatch = location.hostname.match(/^delivery-quote-frontend-(.+)\.onrender\.com$/);
 window.XN_API ||= ['localhost', '127.0.0.1'].includes(location.hostname)
   ? 'http://127.0.0.1:10000'
-  : ['xpeditenow.com', 'www.xpeditenow.com', 'delivery-quote-frontend.onrender.com'].includes(location.hostname)
+  : ['xpeditenow.com', 'www.xpeditenow.com', 'quote.xpeditenow.com', 'delivery-quote-frontend.onrender.com'].includes(location.hostname)
     ? 'https://delivery-quote-backend.onrender.com'
     : stagingMatch
       ? `https://delivery-quote-backend-${stagingMatch[1]}.onrender.com`

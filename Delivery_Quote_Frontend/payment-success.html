@@ -57,9 +57,25 @@
           const result = await fetch(api + '/booking-status?session_id=' + encodeURIComponent(id)).then(
             (r) => r.json(),
           );
+          if (result.payment_status === 'PARTIAL_REFUND') {
+            el('status').textContent = 'Partial refund · ' + result.quote_id;
+            el('info').textContent = result.booking_status === 'BOOKED'
+              ? 'Your booking remains confirmed.'
+              : 'Please contact dispatch to confirm your time.';
+            el('home').hidden = false;
+            return;
+          }
           if (result.booking_status === 'BOOKED' && result.payment_status === 'PAID') {
             el('status').textContent = 'Booking confirmed · ' + result.quote_id;
             el('info').textContent = 'Payment received. Save your booking number for dispatch.';
+            sessionStorage.removeItem('xnDraft');
+            el('home').hidden = false;
+            return;
+          }
+          if (result.booking_status === 'DISPATCH_REVIEW' && result.payment_status === 'PAID') {
+            el('status').textContent = 'Payment received · ' + result.quote_id;
+            el('info').textContent =
+              'Your reservation expired before payment finished, so this time is not yet confirmed. Dispatch will contact you to confirm a time or refund you.';
             sessionStorage.removeItem('xnDraft');
             el('home').hidden = false;
             return;

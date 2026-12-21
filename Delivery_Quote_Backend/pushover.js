@@ -164,7 +164,12 @@ function buildBookingNotification(leadData, bookingDetails = {}) {
   const quoteAmount = formatQuoteAmount(leadData?.calculatedQuote);
   const vehicle = VEHICLE_LABELS[services.vehicleType] || cleanText(services.vehicleType) || 'Vehicle unavailable';
   return {
-    title: cleanText(`LOAD PAID & BOOKED | ${quoteAmount} | ${vehicle}`, 250),
+    title: cleanText(
+      bookingDetails.needsReview
+        ? `PAID - TIME NOT HELD, CALL CUSTOMER | ${quoteAmount} | ${vehicle}`
+        : `LOAD PAID & BOOKED | ${quoteAmount} | ${vehicle}`,
+      250,
+    ),
     message: truncateUtf8(`<b>Price: ${escapeHtml(quoteAmount)}</b>\n${escapeHtml(buildOperationalMessage(leadData, bookingDetails.leadId, bookingDetails))}`, 1024),
     priority: '1',
     html: true,
