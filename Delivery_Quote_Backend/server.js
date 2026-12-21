@@ -336,11 +336,11 @@ function calculateAuthoritativeQuote(leadData, {version, rules:p}, travel, disab
 
 function customerQuote(quote) {
   const { pickupMiles, breakdown, ...publicDetails } = quote;
-  const { pickupFee, mileageCost, ...publicBreakdown } = breakdown;
+  const { pickupFee, mileageCost, minimumAdjustment, ...publicBreakdown } = breakdown;
   return {
     ...publicDetails,
     breakdown: {
-      deliveryService: Number((mileageCost + pickupFee).toFixed(2)),
+      deliveryService: Number((mileageCost + pickupFee + minimumAdjustment).toFixed(2)),
       ...publicBreakdown,
     },
   };
