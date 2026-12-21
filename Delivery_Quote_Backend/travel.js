@@ -10,9 +10,8 @@ function inside([x, y], ring) {
   return hit;
 }
 function outsideAreaError(index) {
-  const kind = index === 0 ? 'pickup' : 'delivery';
   return new Error(
-    'We\u2019re sorry, this ' + kind + ' address is outside our service area. Please check stop ' +
+    'We\u2019re sorry, this address is outside our service area. Please check stop ' +
       (index + 1) + '.',
   );
 }

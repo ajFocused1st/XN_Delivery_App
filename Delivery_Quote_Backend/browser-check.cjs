@@ -62,7 +62,7 @@ module.exports = async (http, input) => {
       });
       assert.match(
         await page.locator('#formMessage').textContent(),
-        /delivery address is outside our service area.*stop 2/,
+        /address is outside our service area.*stop 2/,
       );
       await page.evaluate(async (d) => {
         const set = (s, x) => {

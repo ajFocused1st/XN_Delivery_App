@@ -157,7 +157,7 @@ test('server geocodes every stop and fails closed on a bad address', async () =>
   });
   await assert.rejects(
     route([{ address: 'inside' }, { address: 'outside' }, { address: 'inside' }], rules, mock),
-    /delivery address is outside our service area.*stop 2/,
+    /address is outside our service area.*stop 2/,
   );
   const provider = (meters) => async (url) => {
     if (url.includes('geocode')) return mock(url);
@@ -181,7 +181,7 @@ test('server geocodes every stop and fails closed on a bad address', async () =>
   await assert.rejects(route(stops, allowed, provider(160935)), /Stop 2 exceeds/);
   await assert.rejects(
     route([{ address: 'outside' }, { address: 'inside' }], allowed, provider(100)),
-    /pickup address is outside/,
+    /address is outside our service area.*stop 1/,
   );
 });
 test('outside addresses share one message across states and countries', async () => {
@@ -216,11 +216,11 @@ test('outside addresses share one message across states and countries', async ()
   ]) {
     await assert.rejects(
       route([{ address: 'Tampa, FL' }, { address }], rules, provider),
-      /delivery address is outside our service area.*stop 2/,
+      /address is outside our service area.*stop 2/,
     );
     await assert.rejects(
       route([{ address }, { address: 'Tampa, FL' }], rules, provider),
-      /pickup address is outside our service area.*stop 1/,
+      /address is outside our service area.*stop 1/,
     );
   }
   await assert.rejects(
