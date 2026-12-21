@@ -9,6 +9,13 @@ function inside([x, y], ring) {
   }
   return hit;
 }
+function outsideAreaError(index) {
+  const kind = index === 0 ? 'pickup' : 'delivery';
+  return new Error(
+    'We\u2019re sorry, this ' + kind + ' address is outside our service area. Please check stop ' +
+      (index + 1) + '.',
+  );
+}
 
 function distances(legs, p) {
   if (!Array.isArray(legs) || legs.length < 3)
@@ -62,29 +69,28 @@ async function route(stops, p, request = fetch) {
         throw new Error('Enter complete stop addresses.');
       const query = new URLSearchParams({
         address,
-        components: 'country:US',
         key,
       });
       const data = await json('https://maps.googleapis.com/maps/api/geocode/json?' + query);
-      const result = data.results?.[0];
+      const results = Array.isArray(data.results) ? data.results : [];
+      const outside = (result) => {
+        const { lng, lat } = result?.geometry?.location || {};
+        return Number.isFinite(lng) && Number.isFinite(lat) && !inside([lng, lat], p.boundary);
+      };
+      // A location outside the polygon can be rejected before demanding street-level
+      // precision. Google may return several results or a coarse result for a valid
+      // address in another state or country.
+      if (results.length && results.every(outside)) throw outsideAreaError(i);
+      const result = results[0];
       if (
         !result ||
         result.partial_match ||
-        data.results.length !== 1 ||
+        results.length !== 1 ||
         !['ROOFTOP', 'RANGE_INTERPOLATED'].includes(result.geometry.location_type)
       )
         throw new Error('Confirm the street address for stop ' + (i + 1) + '.');
       const { lng, lat } = result.geometry.location;
-      if (!inside([lng, lat], p.boundary)) {
-        const kind = i === 0 ? 'pickup' : 'delivery';
-        throw new Error(
-          'We\u2019re sorry, this ' +
-            kind +
-            ' address is outside our service area. Please check stop ' +
-            (i + 1) +
-            '.',
-        );
-      }
+      if (!inside([lng, lat], p.boundary)) throw outsideAreaError(i);
       if (!result.place_id) throw new Error('Confirm stop ' + (i + 1) + ' address.');
       return { placeId: result.place_id };
     }),
