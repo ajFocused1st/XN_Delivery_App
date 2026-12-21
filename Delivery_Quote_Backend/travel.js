@@ -11,26 +11,33 @@ function inside([x, y], ring) {
 }
 
 function distances(legs, p) {
+  if (!Array.isArray(legs) || legs.length < 3)
+    throw new Error('Route unavailable. Verify addresses and retry.');
+  // Routes API omits fields whose value is the protobuf default (zero).
+  const normalized = legs.map((leg) => ({
+    distanceMeters: leg?.distanceMeters === undefined ? 0 : leg.distanceMeters,
+    duration: leg?.duration === undefined ? '0s' : leg.duration,
+  }));
   if (
-    legs.length < 3 ||
-    legs.some(
+    legs.some((leg) => !leg || typeof leg !== 'object') ||
+    normalized.some(
       (l) =>
         !Number.isFinite(l.distanceMeters) || l.distanceMeters < 0 || !/^\d+(\.\d+)?s$/.test(l.duration),
     )
   )
     throw new Error('Route unavailable. Verify addresses and retry.');
   const sum = (list) => list.reduce((n, l) => n + l.distanceMeters, 0);
-  const delivery = legs.slice(1, -1);
-  const pickupMiles = legs[0].distanceMeters / mile;
+  const delivery = normalized.slice(1, -1);
+  const pickupMiles = normalized[0].distanceMeters / mile;
   if (pickupMiles > p.maxBaseMiles) throw new Error('Pickup exceeds the dispatch travel limit.');
   const minutes = (leg) => Math.ceil(parseFloat(leg.duration) / 60);
   return {
     pickupMiles,
     totalMiles: sum(delivery) / mile,
-    driven: sum(legs) / mile,
-    approach: minutes(legs[0]),
+    driven: sum(normalized) / mile,
+    approach: minutes(normalized[0]),
     drive: delivery.reduce((n, l) => n + minutes(l), 0),
-    back: minutes(legs.at(-1)),
+    back: minutes(normalized.at(-1)),
   };
 }
 
@@ -116,15 +123,16 @@ async function route(stops, p, request = fetch) {
   ]);
   for (let i = 0; i < points.length; i++) {
     const row = Array.isArray(matrix) && matrix.find((m) => m.destinationIndex === i);
+    const distanceMeters = row?.distanceMeters === undefined ? 0 : row.distanceMeters;
     if (
       !row ||
       row.condition !== 'ROUTE_EXISTS' ||
       row.status?.code ||
-      !Number.isFinite(row.distanceMeters) ||
-      row.distanceMeters < 0
+      !Number.isFinite(distanceMeters) ||
+      distanceMeters < 0
     )
       throw new Error('Could not verify distance from dispatch to stop ' + (i + 1) + '.');
-    if (row.distanceMeters > p.maxBaseMiles * mile)
+    if (distanceMeters > p.maxBaseMiles * mile)
       throw new Error(
         'Stop ' + (i + 1) + ' exceeds ' + p.maxBaseMiles + ' driving miles from dispatch.',
       );

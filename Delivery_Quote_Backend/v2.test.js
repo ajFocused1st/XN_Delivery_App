@@ -111,6 +111,33 @@ test('territory and long multi-stop routes', () => {
   assert.throws(() => distances(legs(100.01, 2, 1), rules));
   assert.throws(() => distances([], rules));
 });
+test('zero-mile routes accept omitted Google default fields', async () => {
+  assert.equal(
+    distances([{}, { distanceMeters: 1609.344, duration: '180s' }, {}], rules).totalMiles,
+    1,
+  );
+  process.env.ROUTES_SERVER_KEY = 'test';
+  process.env.DISPATCH_ORIGIN = 'test';
+  const provider = async (url) => {
+    if (url.includes('geocode'))
+      return Response.json({
+        results: [{
+          place_id: 'base',
+          geometry: { location_type: 'ROOFTOP', location: { lng: -82.45, lat: 27.95 } },
+        }],
+      });
+    if (url.includes('computeRouteMatrix'))
+      return Response.json([
+        { destinationIndex: 0, condition: 'ROUTE_EXISTS' },
+        { destinationIndex: 1, condition: 'ROUTE_EXISTS', distanceMeters: 1609.344 },
+      ]);
+    return Response.json({ routes: [{ legs: [{}, { distanceMeters: 1609.344, duration: '180s' }, {}] }] });
+  };
+  const result = await route([{ address: 'base' }, { address: 'other' }], rules, provider);
+  assert.equal(result.pickupMiles, 0);
+  assert.equal(result.totalMiles, 1);
+  assert.equal(result.driven, 1);
+});
 test('server geocodes every stop and fails closed on a bad address', async () => {
   process.env.ROUTES_SERVER_KEY = 'test';
   process.env.DISPATCH_ORIGIN = 'test';
