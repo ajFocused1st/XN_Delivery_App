@@ -184,6 +184,33 @@ test('server geocodes every stop and fails closed on a bad address', async () =>
     /pickup address is outside/,
   );
 });
+test('valid out-of-state address reaches the service boundary check', async () => {
+  process.env.ROUTES_SERVER_KEY = 'test';
+  process.env.DISPATCH_ORIGIN = 'test';
+  const provider = async (url) => {
+    assert.ok(url.includes('/geocode/json?'), 'outside-area stops must fail before routing');
+    const query = new URL(url).searchParams;
+    assert.equal(query.get('components'), 'country:US');
+    const outside = query.get('address').includes('Atlanta');
+    return Response.json({
+      results: [{
+        place_id: outside ? 'atlanta' : 'tampa',
+        geometry: {
+          location_type: 'ROOFTOP',
+          location: outside ? { lng: -84.388, lat: 33.75 } : { lng: -82.45, lat: 27.95 },
+        },
+      }],
+    });
+  };
+  await assert.rejects(
+    route(
+      [{ address: 'Tampa, FL' }, { address: '55 Trinity Avenue SW, Atlanta, GA 30303' }],
+      rules,
+      provider,
+    ),
+    /delivery address is outside our service area.*stop 2/,
+  );
+});
 test('policy bounds', () => {
   validate(rules);
   for (const p of [

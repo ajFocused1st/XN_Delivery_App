@@ -62,7 +62,7 @@ async function route(stops, p, request = fetch) {
         throw new Error('Enter complete stop addresses.');
       const query = new URLSearchParams({
         address,
-        components: 'country:US|administrative_area:FL',
+        components: 'country:US',
         key,
       });
       const data = await json('https://maps.googleapis.com/maps/api/geocode/json?' + query);
