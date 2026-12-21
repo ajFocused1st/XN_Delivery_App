@@ -1,5 +1,5 @@
 {
-  "territoryApproved": false,
+  "territoryApproved": true,
   "vanApproved": false,
   "boundary": [
     [-82.946, 28.14],
@@ -42,15 +42,15 @@
   "maxBaseMiles": 100,
   "includedPickup": 5,
   "pickupRate": 1.5,
-  "van": [144, 56, 76],
-  "door": [56, 70],
+  "van": [144, 55.8, 76],
+  "door": [61.5, 70.5],
   "payload": 3500,
   "tiers": [
     ["Small Parcel", 35, 2.5, 100, 20, 36, 24, 18],
     ["Medium Parcel", 45, 2.75, 300, 60, 60, 36, 28],
     ["Bulky Freight", 60, 3, 1000, 120, 72, 48, 36],
     ["Large Freight", 75, 3.5, 2500, 300, 120, 48, 48],
-    ["Oversized Freight", 95, 4, 3500, 420, 144, 56, 76]
+    ["Oversized Freight", 95, 4, 3500, 420, 144, 55.8, 76]
   ],
   "fees": {
     "weightRate": 0.05,

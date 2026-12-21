@@ -6,7 +6,7 @@ const { calculateAuthoritativeQuote: calc } = require('./server');
 const { inside, distances, route } = require('./travel');
 const { validate } = require('./operations');
 const { pack, VAN } = require('./freight');
-const rules = { ...require('./policy.json'), vanApproved: true, territoryApproved: true };
+const rules = { ...require('./policy.json'), vanApproved: true };
 const trip = { totalMiles: 10, pickupMiles: 5, approach: 10, drive: 30, back: 20, driven: 30 };
 const box = { weight: 10, qty: 1, length: 10, width: 10, height: 10, unit: 'inches' };
 const service = {
@@ -167,4 +167,17 @@ test('policy bounds', () => {
     { weekly: [[9, '09:00', '10:00']] },
   ])
     assert.throws(() => validate({ ...rules, ...p }));
+});
+
+test('approved boundary and independent rear opening and wheel-well limits', () => {
+  const policy = require('./policy.json');
+  assert.equal(policy.territoryApproved, true);
+  assert.equal(policy.vanApproved, false);
+  validate(policy);
+  assert.throws(() => validate({ ...policy, door: [62, 70] }));
+  const upright = { length: 80, width: 55.8, height: 70.5, position: 'upright' };
+  assert.equal(quote(upright).recommendedVehicle, VAN);
+  assert.throws(() => quote({ ...upright, width: 56 }), /cargo or door/);
+  assert.throws(() => quote({ ...upright, height: 70.6 }), /cargo or door/);
+  assert.throws(() => quote(upright, {}, { door: [54, 70.5] }), /cargo or door/);
 });

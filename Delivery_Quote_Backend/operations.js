@@ -21,8 +21,8 @@ function validate(p) {
     p.payload <= 0 ||
     p.payload > 3500 ||
     p.van.some((x, i) => x > defaults.van[i]) ||
-    p.door[0] > p.van[1] ||
-    p.door[1] > p.van[2] ||
+    // The rear opening is wider than the floor between the wheel wells.
+    p.door.some((x, i) => x > defaults.door[i]) ||
     p.maxBaseMiles <= 0 ||
     p.maxBaseMiles > 100 ||
     p.quoteMinutes < 1 ||
