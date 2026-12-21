@@ -50,17 +50,18 @@ test('small and oversized rates, pickup after minimum, wait and hourly floors', 
   );
   assert.equal(quote({}, {}, { fees: { ...rules.fees, minPerHour: 60 } }).total, 110);
 });
-test('customer quote includes pickup travel in delivery service without a separate fee', () => {
+test('customer quote includes pickup travel and the minimum in delivery service', () => {
   const internal = quote({}, {}, {}, { pickupMiles: 15 });
   const publicResult = customerQuote(internal);
   assert.equal(publicResult.total, internal.total);
   assert.equal(
     publicResult.breakdown.deliveryService,
-    Number((internal.breakdown.mileageCost + internal.breakdown.pickupFee).toFixed(2)),
+    Number((internal.breakdown.mileageCost + internal.breakdown.pickupFee + internal.breakdown.minimumAdjustment).toFixed(2)),
   );
   assert.equal(Object.hasOwn(publicResult, 'pickupMiles'), false);
   assert.equal(Object.hasOwn(publicResult.breakdown, 'pickupFee'), false);
   assert.equal(Object.hasOwn(publicResult.breakdown, 'mileageCost'), false);
+  assert.equal(Object.hasOwn(publicResult.breakdown, 'minimumAdjustment'), false);
 });
 test('eligibility and input validation', () => {
   for (const pkg of [

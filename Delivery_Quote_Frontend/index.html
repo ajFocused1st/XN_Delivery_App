@@ -1823,7 +1823,7 @@ input[type="number"].pkg-qty {
         }
 
         function deliveryServiceAmount(breakdown) {
-            return breakdown.deliveryService ?? Number((Number(breakdown.mileageCost || 0) + Number(breakdown.pickupFee || 0)).toFixed(2));
+            return breakdown.deliveryService ?? Number((Number(breakdown.mileageCost || 0) + Number(breakdown.pickupFee || 0) + Number(breakdown.minimumAdjustment || 0)).toFixed(2));
         }
 
         function renderQuoteBreakdown(quote) {
@@ -1844,8 +1844,7 @@ input[type="number"].pkg-qty {
                 ['Extra labor', breakdown.flatServiceFees, false],
                 ['Urgency', breakdown.urgencyPremium, false],
                 ['Late-night service', breakdown.afterHoursFee, false],
-                ['Additional stops', breakdown.additionalStopFee, false],
-                ['Minimum-charge adjustment', breakdown.minimumAdjustment, false]
+                ['Additional stops', breakdown.additionalStopFee, false]
             ];
             list.replaceChildren();
             rows.filter(([, value, alwaysShow]) => alwaysShow || Number(value) !== 0).forEach(([label, value]) => {
@@ -2547,7 +2546,6 @@ input[type="number"].pkg-qty {
                 if (breakdown.urgencyPremium) summaryText += `  Urgency: ${formatCurrency(breakdown.urgencyPremium)}\n`;
                 if (breakdown.afterHoursFee) summaryText += `  Late-night service: ${formatCurrency(breakdown.afterHoursFee)}\n`;
                 if (breakdown.additionalStopFee) summaryText += `  Additional stops: ${formatCurrency(breakdown.additionalStopFee)}\n`;
-                if (breakdown.minimumAdjustment) summaryText += `  Minimum-charge adjustment: ${formatCurrency(breakdown.minimumAdjustment)}\n`;
                 summaryText += `  Verified Total: ${formatCurrency(lastVerifiedQuote.total)}\n`;
                 summaryText += `  Pricing Version: ${lastVerifiedQuote.quoteVersion || 'N/A'}\n`;
             }
