@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="runtime.js"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Instant Delivery Quote | Xpedite Now</title>
@@ -15,7 +16,7 @@
     * Platform (GCP) Console for the project linked to this key:      *
     * 1. Maps JavaScript API is ENABLED.                              *
     * 2. Places API is ENABLED.                                       *
-    * 3. Distance Matrix API is ENABLED.                              *
+    * Server routing uses its own private backend credential.          *
     * 4. Billing is ENABLED for the project.                          *
     * 5. If using HTTP Referrer restrictions, add your live domain    *
     * (e.g., your-frontend-name.onrender.com/*) to the allowed list.*
@@ -1112,6 +1113,7 @@ input[type="number"].pkg-qty {
         <p class="eyebrow">FAST &bull; CLEAR &bull; LOCAL</p>
         <h1 id="quoteTitle">Get your delivery quote</h1>
         <p>Tell us about the route and shipment. We&rsquo;ll calculate the delivery price before you book.</p>
+        <p id="travelTerms">All stops must be inside our Tampa Bay service area. Times are Eastern.</p>
       </section>
 
       <form id="quoteForm" novalidate>
@@ -1179,7 +1181,7 @@ input[type="number"].pkg-qty {
 
     <div class="form-step" id="step-2">
       <h3>Step 2: Shipment</h3>
-      <p>Enter quantity, description, weight (per item), and dimensions (per item) for each type of package. Max total weight 4000 lbs.</p>
+      <p>Enter quantity, description, weight (per item), and dimensions (per item) for each type of package. Use packed dimensions. Include the pallet when applicable.</p>
       <div id="packageContainer">
         <div class="package-group">
           <button type="button" class="remove-button" onclick="removeGroup(this)" style="display:none;">Remove</button>
@@ -1190,15 +1192,15 @@ input[type="number"].pkg-qty {
           </div>
            <textarea id="pkgDesc1" class="pkg-desc" rows="2" placeholder="Describe item(s)" required></textarea>
           <label for="pkgWeight1">Weight (lbs per item):</label>
-          <input type="number" id="pkgWeight1" class="pkg-weight" min="0" step="0.1" placeholder="Weight per item in lbs" required />
+          <input type="number" id="pkgWeight1" class="pkg-weight" min="0.1" step="0.1" placeholder="Weight per item in lbs" required />
           <small style="display: block; margin-top: -3px; margin-bottom: 10px; color: #6c757d;">Enter the weight per item; pricing is verified securely by the server.</small>
           <label>Dimensions (L x W x H per item):</label>
           <div class="inline-group">
-            <input type="number" id="pkgLength1" class="pkg-length dimension-input" min="0.1" step="0.1" placeholder="L" required title="Length" />
+            <input type="number" id="pkgLength1" class="pkg-length dimension-input" min="0.001" step="any" placeholder="L" required title="Length" />
             <span>x</span>
-            <input type="number" id="pkgWidth1" class="pkg-width dimension-input" min="0.1" step="0.1" placeholder="W" required title="Width"/>
+            <input type="number" id="pkgWidth1" class="pkg-width dimension-input" min="0.001" step="any" placeholder="W" required title="Width"/>
              <span>x</span>
-            <input type="number" id="pkgHeight1" class="pkg-height dimension-input" min="0.1" step="0.1" placeholder="H" required title="Height"/>
+            <input type="number" id="pkgHeight1" class="pkg-height dimension-input" min="0.001" step="any" placeholder="H" required title="Height"/>
             <select id="pkgUnit1" class="pkg-unit" required title="Dimension Unit">
               <option value="inches" selected>Inches</option>
               <option value="feet">Feet</option>
@@ -1221,17 +1223,14 @@ input[type="number"].pkg-qty {
 
     <div class="form-step" id="step-3">
       <h3>Step 3: Schedule &amp; Services</h3>
-      <label for="vehicleType">Select Vehicle Type:</label>
-      <p class="vehicle-helper">We compare the entered weight, dimensions, and estimated cargo volume with conservative instant-quote limits.</p>
-      <select id="vehicleType" aria-describedby="vehicleGuidance" required>
-        <option value="">--Select--</option>
-        <option value="car">Car</option>
-        <option value="suv">SUV</option>
-        <option value="pickup_truck">Pickup Truck</option>
-        <option value="cargo_van">Cargo Van</option>
-        <option value="cargo_van_high_roof">Cargo Van (High Roof)</option>
-        <option value="box_truck">Box Truck</option>
+      <label for="vehicleType">Delivery vehicle</label>
+      <select id="vehicleType" aria-describedby="vehicleGuidance">
+        <option value="cargo_van_high_roof">Enclosed high-roof cargo van</option>
+        <option disabled value="box_truck">Box truck — currently unavailable</option>
       </select>
+      <p class="vehicle-helper">We price each load by size, weight and handling. Select pickup and delivery times in Eastern time.</p>
+      <label for="waitMinutes">Planned waiting time in minutes</label>
+      <input type="number" id="waitMinutes" min="0" max="480" value="0" required>
       <div id="vehicleGuidance" class="vehicle-guidance" role="status" aria-live="polite" hidden>
         <strong id="vehicleGuidanceTitle"></strong>
         <p id="vehicleGuidanceDetails"></p>
@@ -1326,30 +1325,15 @@ input[type="number"].pkg-qty {
         const totalSteps = 4;
         let stopCounter = 2;
         let packageCounter = 1;
-        let distanceService;
-        let geocoder;
+        let revision=0;
         let calculatedTotalMiles = 0;
         let lastVerifiedQuote = null;
         let lastQuoteId = null;
         let disabledVehicleTypes = new Set();
-        const BACKEND_BASE_URL = 'https://delivery-quote-backend.onrender.com';
+        const BACKEND_BASE_URL = window.XN_API;
         const stepLabels = ['Route', 'Shipment', 'Service', 'Review'];
-        const VEHICLE_CAPACITY_ORDER = [
-            'car',
-            'suv',
-            'pickup_truck',
-            'cargo_van',
-            'cargo_van_high_roof',
-            'box_truck'
-        ];
-        const VEHICLE_CAPACITIES = Object.freeze({
-            car: Object.freeze({ label: 'Car', maxWeight: 100, maxVolumeCubicFeet: 20, maxItemDimensionsInches: Object.freeze([24, 36, 48]) }),
-            suv: Object.freeze({ label: 'SUV', maxWeight: 300, maxVolumeCubicFeet: 60, maxItemDimensionsInches: Object.freeze([36, 48, 72]) }),
-            pickup_truck: Object.freeze({ label: 'Pickup Truck', maxWeight: 1000, maxVolumeCubicFeet: 120, maxItemDimensionsInches: Object.freeze([48, 60, 96]) }),
-            cargo_van: Object.freeze({ label: 'Cargo Van', maxWeight: 2500, maxVolumeCubicFeet: 300, maxItemDimensionsInches: Object.freeze([55, 65, 120]) }),
-            cargo_van_high_roof: Object.freeze({ label: 'Cargo Van (High Roof)', maxWeight: 3500, maxVolumeCubicFeet: 500, maxItemDimensionsInches: Object.freeze([70, 72, 144]) }),
-            box_truck: Object.freeze({ label: 'Box Truck', maxWeight: 4000, maxVolumeCubicFeet: 900, maxItemDimensionsInches: Object.freeze([84, 88, 192]) })
-        });
+        const VAN='cargo_van_high_roof';
+        const VEHICLE_CAPACITIES = {[VAN]:{label:'Enclosed high-roof cargo van'}};
 
         const HANDLING_RULES = Object.freeze({
             soloDriverMaxItemWeight: 100,
@@ -1445,7 +1429,7 @@ input[type="number"].pkg-qty {
             const pickupTime = document.getElementById('pickupTime');
             const deliveryDate = document.getElementById('deliveryDate');
             if (!pickupDate || !pickupTime) return;
-            const now = new Date();
+            const now = new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'}));
             const today = getLocalDateValue(now);
             pickupDate.min = today;
             if (pickupDate.value === today) {
@@ -1472,11 +1456,11 @@ input[type="number"].pkg-qty {
             if (!Number.isFinite(minutes) || minutes <= 0) return { invalid: true };
             let value = 'standard_9pm';
             let label = 'Standard';
-            let fee = 0;
+
             if (minutes <= 120) {
-                value = 'asap_2hr'; label = 'ASAP (2 Hours)'; fee = 85;
+                value = 'asap_2hr'; label = 'ASAP (2 Hours)';
             } else if (minutes <= 240) {
-                value = 'expedited_4hr'; label = 'Expedited (4 Hours)'; fee = 50;
+                value = 'expedited_4hr'; label = 'Expedited (4 Hours)';
             }
             const timeIsLateNight = value => {
                 const [hours, mins] = value.split(':').map(Number);
@@ -1484,7 +1468,7 @@ input[type="number"].pkg-qty {
                 return total >= 1320 || total <= 270;
             };
             return {
-                value, label, fee, minutes,
+                value, label, minutes,
                 afterHours: timeIsLateNight(pickupTime) || timeIsLateNight(deliveryTime)
             };
         }
@@ -1509,9 +1493,7 @@ input[type="number"].pkg-qty {
             }
             title.textContent = `Automatic service: ${result.label}`;
             const windowText = `${(result.minutes / 60).toFixed(1)}-hour delivery window`;
-            const feeText = result.fee ? `$${result.fee.toFixed(2)} urgency fee` : 'no urgency fee';
-            const lateText = result.afterHours ? ' A $75.00 late-night surcharge also applies.' : '';
-            details.textContent = `${windowText}; ${feeText}.${lateText}`;
+            details.textContent=windowText+' · '+result.label+'. Applicable fees appear in your verified quote.';
             return result;
         }
 
@@ -1531,6 +1513,10 @@ input[type="number"].pkg-qty {
                 width: Number(group.querySelector('.pkg-width')?.value),
                 height: Number(group.querySelector('.pkg-height')?.value),
                 unit: group.querySelector('.pkg-unit')?.value || '',
+                rigid: group.querySelector('.rigid').checked,
+                position: group.querySelector('.orientation').value,
+                noStack: group.querySelector('.noStack').checked,
+                equipment: group.querySelector('.equipment').checked,
                 palletized: group.querySelector('.pkg-palletized')?.checked || false
             }));
         }
@@ -1545,7 +1531,7 @@ input[type="number"].pkg-qty {
                 const packageData = packagesData[index];
                 const values = [packageData.qty, packageData.weight, packageData.length, packageData.width, packageData.height];
                 if (!values.every(Number.isFinite) || packageData.qty < 1 || !Number.isInteger(packageData.qty) ||
-                    packageData.weight < 0 || packageData.length <= 0 || packageData.width <= 0 || packageData.height <= 0 ||
+                    packageData.weight <= 0 || packageData.length <= 0 || packageData.width <= 0 || packageData.height <= 0 ||
                     !['inches', 'feet'].includes(packageData.unit)) {
                     return null;
                 }
@@ -1576,51 +1562,13 @@ input[type="number"].pkg-qty {
             };
         }
 
-        function evaluateVehicleFit(vehicleType, shipmentProfile) {
-            const capacity = VEHICLE_CAPACITIES[vehicleType];
-            if (!capacity || !shipmentProfile) return { fits: false, reasons: ['Shipment details are incomplete.'] };
-            const reasons = [];
-            if (shipmentProfile.totalWeight > capacity.maxWeight) {
-                reasons.push(`weight exceeds ${capacity.maxWeight} lbs`);
-            }
-            if (shipmentProfile.totalVolumeCubicFeet > capacity.maxVolumeCubicFeet) {
-                reasons.push(`estimated cargo volume exceeds ${capacity.maxVolumeCubicFeet} cubic feet`);
-            }
-            const oversizedItem = shipmentProfile.items.find(item =>
-                item.dimensionsInches.some((dimension, index) => dimension > capacity.maxItemDimensionsInches[index])
-            );
-            if (oversizedItem) {
-                reasons.push(`package ${oversizedItem.packageNumber} dimensions exceed the cargo opening`);
-            }
-            return { fits: reasons.length === 0, reasons };
+        function getVehicleRecommendation() {
+            return disabledVehicleTypes.has(VAN)?null:VAN;
         }
-
-        function getVehicleRecommendation(shipmentProfile) {
-            return VEHICLE_CAPACITY_ORDER.find(vehicleType =>
-                !disabledVehicleTypes.has(vehicleType) && evaluateVehicleFit(vehicleType, shipmentProfile).fits
-            ) || null;
-        }
-
         function applyVehicleAvailability(vehicles) {
-            disabledVehicleTypes = new Set(
-                (Array.isArray(vehicles) ? vehicles : [])
-                    .filter(vehicle => vehicle.enabled === false)
-                    .map(vehicle => vehicle.vehicleType)
-            );
-            const vehicleSelect = document.getElementById('vehicleType');
-            if (!vehicleSelect) return;
-            Array.from(vehicleSelect.options).forEach(option => {
-                if (!option.value) return;
-                option.dataset.baseLabel ||= option.textContent.replace(/ — Temporarily unavailable$/, '');
-                const unavailable = disabledVehicleTypes.has(option.value);
-                option.disabled = unavailable;
-                option.textContent = `${option.dataset.baseLabel}${unavailable ? ' — Temporarily unavailable' : ''}`;
-            });
-            if (disabledVehicleTypes.has(vehicleSelect.value)) {
-                vehicleSelect.value = '';
-                resetVerifiedQuote();
-            }
-            updateVehicleGuidance(false);
+            disabledVehicleTypes=new Set(vehicles.some(v=>v.vehicleType===VAN&&v.enabled)?[]:[VAN]);
+            document.querySelector('#vehicleType option').disabled=disabledVehicleTypes.has(VAN);
+            updateVehicleGuidance();
         }
 
         async function loadVehicleAvailability() {
@@ -1759,75 +1707,16 @@ input[type="number"].pkg-qty {
             return issues;
         }
 
-        function updateVehicleGuidance(autoSelect = false) {
-            const vehicleSelect = document.getElementById('vehicleType');
-            const guidance = document.getElementById('vehicleGuidance');
-            const title = document.getElementById('vehicleGuidanceTitle');
-            const details = document.getElementById('vehicleGuidanceDetails');
-            if (!vehicleSelect || !guidance || !title || !details) return null;
-        
-            const shipmentProfile = buildShipmentProfile(collectPackageDataFromForm());
-            Array.from(vehicleSelect.options).forEach(option => {
-                if (option.value) option.disabled = disabledVehicleTypes.has(option.value);
-            });
-            if (!shipmentProfile) {
-                guidance.hidden = true;
-                return null;
-            }
-        
-            const fitByVehicle = {};
-            VEHICLE_CAPACITY_ORDER.forEach(vehicleType => {
-                fitByVehicle[vehicleType] = evaluateVehicleFit(vehicleType, shipmentProfile);
-                const option = Array.from(vehicleSelect.options).find(candidate => candidate.value === vehicleType);
-                if (option) option.disabled = disabledVehicleTypes.has(vehicleType) || !fitByVehicle[vehicleType].fits;
-            });
-        
-            const recommendedVehicle = getVehicleRecommendation(shipmentProfile);
-            const previousSelection = vehicleSelect.value;
-            if (previousSelection && (disabledVehicleTypes.has(previousSelection) || !fitByVehicle[previousSelection]?.fits)) {
-                vehicleSelect.value = '';
-            }
-            let didAutoSelect = false;
-            if (autoSelect && !vehicleSelect.value && recommendedVehicle) {
-                vehicleSelect.value = recommendedVehicle;
-                didAutoSelect = true;
-            }
-        
-            const selectedVehicle = vehicleSelect.value;
-            const metrics = `${shipmentProfile.totalWeight.toFixed(1)} lbs, approximately ${shipmentProfile.totalVolumeCubicFeet.toFixed(1)} cubic feet`;
-            const largestDimensions = shipmentProfile.largestItem?.dimensionsInches.slice().reverse().map(value => Number(value.toFixed(1))).join(' × ');
-            const dimensionText = largestDimensions ? `; largest item ${largestDimensions} inches` : '';
-        
-            guidance.hidden = false;
-            if (!recommendedVehicle) {
-                guidance.dataset.state = 'error';
-                title.textContent = 'No instant-quote vehicle can safely be recommended.';
-                details.textContent = `Entered shipment: ${metrics}${dimensionText}. Contact dispatch for a custom equipment review.`;
-                return { shipmentProfile, recommendedVehicle: null, selectedVehicle: '', selectedFit: null };
-            }
-        
-            guidance.dataset.state = 'success';
-            const recommendedLabel = VEHICLE_CAPACITIES[recommendedVehicle].label;
-            const selectedLabel = selectedVehicle ? VEHICLE_CAPACITIES[selectedVehicle].label : '';
-            if (didAutoSelect) title.textContent = `${recommendedLabel} was recommended and selected.`;
-            else if (selectedVehicle) title.textContent = `${selectedLabel} fits this shipment.`;
-            else title.textContent = `${recommendedLabel} is the smallest recommended vehicle.`;
-        
-            let guidanceText = `Entered shipment: ${metrics}${dimensionText}. Smallest capacity match: ${recommendedLabel}.`;
-            if (selectedVehicle && selectedVehicle !== recommendedVehicle) {
-                guidanceText += ` Your larger ${selectedLabel} selection also fits.`;
-            }
-            if (shipmentProfile.isPalletized) {
-                guidanceText += ' Pallet handling restrictions apply at each stop.';
-            }
-            guidanceText += ' Dispatch will confirm final fit and equipment.';
-            details.textContent = guidanceText;
-            return {
-                shipmentProfile,
-                recommendedVehicle,
-                selectedVehicle,
-                selectedFit: selectedVehicle ? fitByVehicle[selectedVehicle] : null
-            };
+        function updateVehicleGuidance() {
+            const shipmentProfile=buildShipmentProfile(collectPackageDataFromForm());
+            const recommendedVehicle=getVehicleRecommendation();
+            const panel=document.getElementById('vehicleGuidance');
+            panel.hidden=false;
+            panel.dataset.state=recommendedVehicle?'info':'error';
+            document.getElementById('vehicleGuidanceTitle').textContent=recommendedVehicle?'Enclosed van service':'Van unavailable';
+            document.getElementById('vehicleGuidanceDetails').textContent=recommendedVehicle?
+              'We check loading clearance, combined cargo fit and availability before quoting.':'Contact dispatch for availability.';
+            return {shipmentProfile,recommendedVehicle,selectedFit:{fits:Boolean(recommendedVehicle)}};
         }
 
         function collectStopsData() {
@@ -1846,6 +1735,7 @@ input[type="number"].pkg-qty {
         function collectServiceDetails() {
             return {
                 vehicleType: document.getElementById('vehicleType')?.value || '',
+                waitMinutes:Number(document.getElementById('waitMinutes').value),
                 pickupDate: document.getElementById('pickupDate')?.value || '',
                 pickupTime: document.getElementById('pickupTime')?.value || '',
                 deliveryDate: document.getElementById('deliveryDate')?.value || '',
@@ -1916,6 +1806,10 @@ input[type="number"].pkg-qty {
         }
 
         function resetVerifiedQuote() {
+            revision++;
+            document.getElementById('bookNowBtn').style.display='none';
+            document.getElementById('downloadSummaryBtn').style.display='none';
+            document.getElementById('quoteResult').textContent='';
             lastVerifiedQuote = null;
             lastQuoteId = null;
             const breakdown = document.getElementById('quoteBreakdown');
@@ -1935,7 +1829,11 @@ input[type="number"].pkg-qty {
             if (!container || !list || !note || !quote?.breakdown) return;
             const breakdown = quote.breakdown;
             const rows = [
-                ['Mileage', breakdown.mileageCost, true],
+                ['Delivery mileage', breakdown.mileageCost, true],
+                ['Pickup travel', breakdown.pickupFee, true],
+                ['Waiting time',breakdown.waitingFee,false],
+                ['Tolls',breakdown.toll,false],
+                ['Operating minimum adjustment',breakdown.operatingMinimum,false],
                 ['Weight', breakdown.weightCost, true],
                 ['Service adjustments', breakdown.serviceAdjustment, false],
                 ['Driver handling', breakdown.loadUnloadFee, false],
@@ -1963,7 +1861,7 @@ input[type="number"].pkg-qty {
             list.append(totalLabel, totalAmount);
             const volume = Number(quote.totalVolumeCubicFeet || 0).toFixed(1);
             const serviceText = quote.serviceLabel ? ` Service: ${quote.serviceLabel}${quote.afterHoursApplied ? ' plus late-night service' : ''}.` : '';
-            note.textContent = `Verified by Xpedite Now pricing ${quote.quoteVersion || ''}. Shipment: ${Number(quote.totalWeight || 0).toFixed(1)} lbs, approximately ${volume} cubic feet.${serviceText}`;
+            note.textContent = `${quote.shipmentClass} · Valid for ${quote.quoteMinutes} minutes · Pricing ${quote.quoteVersion || ''}. Shipment: ${Number(quote.totalWeight || 0).toFixed(1)} lbs, approximately ${volume} cubic feet.${serviceText}`;
             container.hidden = false;
         }
 
@@ -1975,7 +1873,57 @@ input[type="number"].pkg-qty {
             }, 1);
         }
 
+        function restoreDraft() {
+            try {
+                const draft=JSON.parse(sessionStorage.getItem('xnDraft'));
+                if (!draft) return;
+                const assign=(field,value)=>{
+                    if(!field||value==null) return;
+                    if(field.type==='checkbox') field.checked=value;
+                    else field.value=value;
+                };
+                draft.stopsData.forEach((stop,i)=>{
+                    if(i>=2) addAddress();
+                    const row=document.querySelectorAll('.address-group')[i];
+                    assign(row.querySelector('.stop-addr'),stop.address);
+                    assign(row.querySelector('.load-unload-select'),stop.loadUnload);
+                    const stairs=row.querySelector('.stairs-check');
+                    assign(stairs,stop.stairs);
+                    toggleFloorInput(stairs);
+                    assign(row.querySelector('.floor-count'),stop.stairFlights);
+                });
+                draft.packagesData.forEach((pkg,i)=>{
+                    if(i) addPackage();
+                    const row=document.querySelectorAll('.package-group')[i];
+                    for(const key of ['qty','desc','weight','length','width','height','unit','palletized','equipment','rigid','noStack','position']){
+                        const field=row.querySelector('.pkg-'+key)||row.querySelector('.'+(key==='position'?'orientation':key));
+                        assign(field,pkg[key]);
+                    }
+                });
+                for(const [key,value] of Object.entries(draft.serviceDetails)) assign(document.getElementById(key),value);
+                for(const [key,value] of Object.entries(draft.contactDetails)) assign(document.getElementById('contact'+key[0].toUpperCase()+key.slice(1)),value);
+                refreshPickupConstraints();
+                resetVerifiedQuote();
+            } catch {showFormMessage('Unable to restore draft. Please re-enter your details.');}
+        }
+        function addRequirements(group) {
+            group.insertAdjacentHTML('beforeend',`
+              <label>Transport position
+                <select class="orientation"><option value="any">May rotate</option>
+                <option value="upright">Keep upright</option><option value="flat">Keep flat</option></select>
+              </label>
+              <label class="checkbox-group"><input type="checkbox" class="rigid">Rigid item, sign or panel</label>
+              <label class="checkbox-group"><input type="checkbox" class="noStack">Do not stack</label>
+              <label class="checkbox-group"><input type="checkbox" class="equipment">Pallet equipment available at both ends</label>`);
+        }
         function initializeQuoteEnhancements() {
+            document.querySelectorAll('.package-group').forEach(addRequirements);
+            fetchJsonWithRetry(BACKEND_BASE_URL+'/service-policy').then(p=>{
+                document.getElementById('travelTerms').textContent='All addresses must be inside our service area and within '+p.maxBaseMiles+
+                  ' driving miles of dispatch. There is no limit on the combined route length.'+
+                  ' Travel from Riverview includes '+p.includedPickup+
+                  ' miles, then '+formatCurrency(p.pickupRate)+' per mile. Times are Eastern.';
+            }).catch(()=>showFormMessage('Service terms unavailable. Please retry shortly.'));
             document.getElementById('quoteForm')?.addEventListener('submit', event => event.preventDefault());
             const pickupDate = document.getElementById('pickupDate');
             pickupDate?.addEventListener('change', refreshPickupConstraints);
@@ -1989,14 +1937,15 @@ input[type="number"].pkg-qty {
                 phone.value = formatPhoneNumber(phone.value);
             });
             document.getElementById('quoteForm')?.addEventListener('input', event => {
+                if (event.target.closest('.address-group')) document.getElementById('travelTerms').textContent='We will verify your updated route before continuing.';
                 clearFieldError(event.target);
-                if (lastVerifiedQuote) resetVerifiedQuote();
+                resetVerifiedQuote();
                 if (event.target.closest('#packageContainer')) updateVehicleGuidance(false);
                 updateOperationalGuidance();
             });
             document.getElementById('quoteForm')?.addEventListener('change', event => {
                 clearFieldError(event.target);
-                if (lastVerifiedQuote) resetVerifiedQuote();
+                resetVerifiedQuote();
                 if (event.target.closest('#packageContainer') || event.target.id === 'vehicleType') {
                     updateVehicleGuidance(false);
                 }
@@ -2005,44 +1954,12 @@ input[type="number"].pkg-qty {
         }
 
         // --- Initialization ---
-        function initializeMapsServices() {
-            if (typeof google !== 'undefined' && google.maps && google.maps.places && google.maps.DistanceMatrixService) {
-                try {
-                    distanceService = new google.maps.DistanceMatrixService();
-                    geocoder = new google.maps.Geocoder();
-                    initAutocompleteForExisting();
-                    showStep(currentStep, false);
-                    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: 'auto' }));
-                    console.log("Google Maps Services Initialized.");
-                    return true;
-                } catch (error) {
-                    console.error("Error initializing Google Maps Services:", error);
-                    showFormMessage("Failed to initialize Google Maps components. Check API key, enabled APIs (Places, Distance Matrix), and billing status.");
-                    return false;
-                }
-            } else {
-                console.error("Google Maps script failed to load, core services not available, OR API key is invalid/missing.");
-                const quoteResultEl = document.getElementById('quoteResult');
-                if (quoteResultEl) quoteResultEl.textContent = 'Error: Mapping services could not be loaded. Please check API key configuration.';
-                document.querySelectorAll('.primary, .secondary').forEach(btn => btn.disabled = true);
-                return false;
-            }
-        }
-        window.addEventListener('load', () => {
-           window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-           initializeQuoteEnhancements();
-           if (typeof google === 'object' && typeof google.maps === 'object') {
-               if (!distanceService) {
-                   console.log("Initializing Maps Services via window.load.");
-                   initializeMapsServices();
-               }
-           } else {
-                console.error("Google Maps script did not load correctly by window.load. Check API key.");
-                 const quoteResultEl = document.getElementById('quoteResult');
-                 if(quoteResultEl) quoteResultEl.textContent = 'Critical Error: Google Maps script did not load. Check API key.';
-                 document.querySelectorAll('.primary, .secondary').forEach(btn => btn.disabled = true);
-           }
-         });
+        window.addEventListener('load',()=>{
+            initializeQuoteEnhancements();
+            initAutocompleteForExisting();
+            showStep(1,false);
+            if(location.search.includes('restore=1')) restoreDraft();
+        });
 
 
         // ========== STEP NAVIGATION & VALIDATION ==========
@@ -2131,7 +2048,7 @@ input[type="number"].pkg-qty {
                 const deliveryTime = document.getElementById('deliveryTime');
                 if (pickupDate?.value && pickupTime?.value) {
                     const pickupDateTime = new Date(`${pickupDate.value}T${pickupTime.value}`);
-                    if (Number.isNaN(pickupDateTime.getTime()) || pickupDateTime.getTime() < Date.now() - 60000) {
+                    if (Number.isNaN(pickupDateTime.getTime()) || pickupDateTime.getTime() < new Date(new Date().toLocaleString('en-US',{timeZone:'America/New_York'})).getTime() - 60000) {
                         isValid = false;
                         setFieldError(pickupDate, 'Choose a pickup date and time that is not in the past.');
                         setFieldError(pickupTime, 'Choose a pickup date and time that is not in the past.');
@@ -2181,8 +2098,29 @@ input[type="number"].pkg-qty {
             return isValid;
         }
 
-        function goToNextStep(stepNumber) {
+        async function goToNextStep(stepNumber) {
           if (!validateStep(stepNumber)) return;
+          if (stepNumber===1) {
+              const button=document.querySelector('#step-1 .primary');
+              const label=button.textContent;
+              const requestRevision=revision;
+              button.disabled=true;
+              button.textContent='Checking route...';
+              try {
+                  const result=await fetchJsonWithRetry(BACKEND_BASE_URL+'/check-route',{
+                      method:'POST',headers:{'Content-Type':'application/json'},
+                      body:JSON.stringify({stopsData:collectStopsData()})
+                  },1);
+                  if(requestRevision!==revision) return;
+                  document.getElementById('travelTerms').textContent='Delivery route '+result.miles+' miles. Pickup travel fee '+formatCurrency(result.pickupFee)+'. Times are Eastern.';
+              }catch(error){
+                  showFormMessage(error.message);
+                  return;
+              }finally{
+                  button.disabled=false;
+                  button.textContent=label;
+              }
+          }
           if (stepNumber === 2) {
               updateVehicleGuidance(true);
               updateOperationalGuidance();
@@ -2197,6 +2135,7 @@ input[type="number"].pkg-qty {
 
         // ========== ADDRESS/STOP MANAGEMENT ==========
          function addAddress() {
+          resetVerifiedQuote();
           const addressContainer = document.getElementById('addressContainer');
           const newStopIndex = addressContainer.children.length + 1;
           stopCounter = newStopIndex;
@@ -2230,6 +2169,7 @@ input[type="number"].pkg-qty {
           initAutocompleteForFields(group.querySelectorAll('.address-input'));
         }
         function removeGroup(btn) {
+          resetVerifiedQuote();
           const group = btn.closest('.address-group, .package-group');
           const container = group.parentNode;
           if (container.id === 'packageContainer' && container.children.length <= 1) { showFormMessage("You must have at least one package."); return; }
@@ -2294,7 +2234,7 @@ input[type="number"].pkg-qty {
             try {
                  const autocomplete = new google.maps.places.Autocomplete(input, { types: ['address'] });
                  input.dataset.autocompleteInitialized = 'true';
-                 autocomplete.addListener('place_changed', () => { input.style.borderColor = '#ccc'; });
+                 autocomplete.addListener('place_changed', () => { input.style.borderColor = '#ccc'; resetVerifiedQuote(); });
             } catch (error) {
                  console.error("Error initializing autocomplete for input:", input, error);
                  input.placeholder = "Autocomplete failed to load"; input.style.backgroundColor = "#fff0f0";
@@ -2305,6 +2245,7 @@ input[type="number"].pkg-qty {
 
         // ========== PACKAGE MANAGEMENT ==========
         function addPackage() {
+            resetVerifiedQuote();
             packageCounter++;
             const pkgContainer = document.getElementById('packageContainer');
             const pkgGroup = document.createElement('div');
@@ -2322,16 +2263,17 @@ input[type="number"].pkg-qty {
             <button type="button" class="remove-button" onclick="removeGroup(this)">Remove</button>
             <div class="inline-group"> <label for="${qtyId}">Qty:</label> <input type="number" id="${qtyId}" class="pkg-qty" min="1" value="1" required style="width: 70px; margin-right: 15px;"> <label for="${descId}" style="flex-grow: 1;">Description:</label> </div>
             <textarea id="${descId}" class="pkg-desc" rows="2" placeholder="Describe item(s)" required></textarea>
-            <label for="${weightId}">Weight (lbs per item):</label> <input type="number" id="${weightId}" class="pkg-weight" min="0" step="0.1" placeholder="Weight per item in lbs" required />
+            <label for="${weightId}">Weight (lbs per item):</label> <input type="number" id="${weightId}" class="pkg-weight" min="0.1" step="0.1" placeholder="Weight per item in lbs" required />
              <small style="display: block; margin-top: -3px; margin-bottom: 10px; color: #6c757d;">Enter the weight per item; pricing is verified securely by the server.</small>
             <label>Dimensions (L x W x H per item):</label>
-            <div class="inline-group"> <input type="number" id="${lengthId}" class="pkg-length dimension-input" min="0.1" step="0.1" placeholder="L" required title="Length" /> <span>x</span> <input type="number" id="${widthId}" class="pkg-width dimension-input" min="0.1" step="0.1" placeholder="W" required title="Width"/> <span>x</span> <input type="number" id="${heightId}" class="pkg-height dimension-input" min="0.1" step="0.1" placeholder="H" required title="Height"/> <select id="${unitId}" class="pkg-unit" required title="Dimension Unit"> <option value="inches" selected>Inches</option> <option value="feet">Feet</option> </select> </div>
+            <div class="inline-group"> <input type="number" id="${lengthId}" class="pkg-length dimension-input" min="0.001" step="any" placeholder="L" required title="Length" /> <span>x</span> <input type="number" id="${widthId}" class="pkg-width dimension-input" min="0.001" step="any" placeholder="W" required title="Width"/> <span>x</span> <input type="number" id="${heightId}" class="pkg-height dimension-input" min="0.001" step="any" placeholder="H" required title="Height"/> <select id="${unitId}" class="pkg-unit" required title="Dimension Unit"> <option value="inches" selected>Inches</option> <option value="feet">Feet</option> </select> </div>
             <div class="freight-attribute">
               <input type="checkbox" id="${palletizedId}" class="pkg-palletized" />
               <label for="${palletizedId}" class="inline-label">Palletized or skidded freight</label>
             </div>
             <small>Select this even if the description does not include “pallet” or “skid.”</small>
             `;
+            addRequirements(pkgGroup);
             pkgContainer.appendChild(pkgGroup);
             renumberPackages();
             updateVehicleGuidance(false);
@@ -2429,7 +2371,7 @@ input[type="number"].pkg-qty {
             const shipmentProfile = buildShipmentProfile(collectPackageDataFromForm());
             const recommendedVehicle = shipmentProfile ? getVehicleRecommendation(shipmentProfile) : null;
             const recommendedVehicleLabel = recommendedVehicle ? VEHICLE_CAPACITIES[recommendedVehicle].label : 'Custom dispatch review';
-            let extrasSummary = `<h4>Details & Services</h4><p>Vehicle: ${safe(vehicleTypeText)}</p><p>Capacity Recommendation: ${safe(recommendedVehicleLabel)}</p><p>Pickup Date/Time: ${safe(pickupDate || 'N/A')} ${safe(pickupTime || 'N/A')}</p><p>Deliver By: ${safe(deliveryDate || 'N/A')} ${safe(deliveryTime || 'N/A')}</p><p>Automatic Service: ${safe(urgencyText)}${schedule?.afterHours ? ' + Late Night' : ''}</p>`;
+            let extrasSummary = `<h4>Details & Services</h4><p>Vehicle: ${safe(vehicleTypeText)}</p><p>Equipment: ${safe(recommendedVehicleLabel)}</p><p>Pickup Date/Time: ${safe(pickupDate || 'N/A')} ${safe(pickupTime || 'N/A')}</p><p>Deliver By: ${safe(deliveryDate || 'N/A')} ${safe(deliveryTime || 'N/A')}</p><p>Automatic Service: ${safe(urgencyText)}${schedule?.afterHours ? ' + Late Night' : ''}</p>`;
             extrasSummary += `<p>Special Notes: ${safe(specialNotes)}</p>`;
             extrasSummary += `<p>Inside Delivery: ${insideDelivery ? 'Yes' : 'No'}</p>`;
             extrasSummary += `<p>Hazardous/Bio-Hazardous: ${hazardousBio ? 'Yes' : 'No'}</p>`;
@@ -2445,34 +2387,7 @@ input[type="number"].pkg-qty {
             document.getElementById('weightWarning').style.display = 'none';
         }
 
-        // ========== HELPER: GET DISTANCE ==========
-        function getDistanceInMiles(origin, destination) {
-            return new Promise((resolve, reject) => {
-                if (!distanceService) return reject('Distance service not ready.');
-                if (!origin || !destination) return reject('Missing origin or destination.');
-                distanceService.getDistanceMatrix(
-                    { origins: [origin], destinations: [destination], travelMode: google.maps.TravelMode.DRIVING, unitSystem: google.maps.UnitSystem.IMPERIAL, },
-                    (response, status) => {
-                        const element = response?.rows?.[0]?.elements?.[0];
-                        if (status === 'OK' && element?.status === 'OK') {
-                            const distanceMeters = element.distance.value;
-                            if (typeof distanceMeters === 'number') resolve(distanceMeters / 1609.34);
-                            else reject('Invalid distance data from Google');
-                        } else {
-                            const elementStatus = element?.status;
-                            console.error('DistanceMatrix Error:', status, elementStatus, response);
-                            if (status === 'REQUEST_DENIED' || element?.status === 'REQUEST_DENIED') reject(`Cannot get distance: API Key/Billing/Enablement issue.`);
-                            else if (elementStatus === 'NOT_FOUND') reject(`Cannot get distance: Address not found.`);
-                            else if (elementStatus === 'ZERO_RESULTS') reject(`Cannot get distance: No driving route found.`);
-                            else reject(`Cannot get distance: Google API Error (${status || elementStatus || 'Unknown'})`);
-                        }
-                    }
-                );
-            });
-        }
 
-
-        // ========== QUOTE CALCULATION & DATA LOGGING TO BACKEND ==========
         async function calculateQuote() {
             if (!validateStep(1) || !validateStep(2) || !validateStep(3) || !validateStep(4)) return;
             buildSummary();
@@ -2501,24 +2416,8 @@ input[type="number"].pkg-qty {
                 return;
             }
         
-            try {
-                const stopAddresses = stopsData.map(stop => stop.address);
-                let totalMiles = 0;
-                for (let index = 0; index < stopAddresses.length - 1; index++) {
-                    const distanceMiles = await getDistanceInMiles(stopAddresses[index], stopAddresses[index + 1]);
-                    if (!Number.isFinite(distanceMiles)) throw new Error(`Invalid distance for leg ${index + 1}.`);
-                    totalMiles += distanceMiles;
-                }
-                calculatedTotalMiles = totalMiles;
-                milesSummaryEl.textContent = `Total Distance: ${totalMiles.toFixed(1)} miles`;
-            } catch (error) {
-                console.error('Distance calculation failed:', error);
-                milesSummaryEl.textContent = 'Total Distance: Error';
-                quoteResultEl.textContent = 'Unable to calculate route distance.';
-                showFormMessage(error instanceof Error ? error.message : 'The route distance could not be calculated.');
-                return;
-            }
-        
+            quoteResultEl.textContent='Checking route, equipment and availability...';
+            const requestRevision=revision;
             const quoteRequest = buildQuoteRequestData();
             try {
                 const result = await fetchJsonWithRetry(`${BACKEND_BASE_URL}/calculate-quote`, {
@@ -2530,18 +2429,22 @@ input[type="number"].pkg-qty {
                 if (!quote || !Number.isFinite(Number(quote.total))) {
                     throw new Error('The pricing server returned an invalid quote.');
                 }
-        
+                if(requestRevision!==revision) return;
+                calculatedTotalMiles=quote.totalMiles;
+                milesSummaryEl.textContent='Delivery distance '+quote.totalMiles+' miles';
                 lastVerifiedQuote = quote;
                 quoteResultEl.textContent = `Server-Verified Estimated Quote: $${Number(quote.total).toFixed(2)} — saving quote…`;
                 renderQuoteBreakdown(quote);
                 bookBtn.dataset.quoteAmount = Number(quote.total).toFixed(2);
         
                 const verifiedLeadData = {
+                    quoteVersion:quote.quoteVersion,
                     ...quoteRequest,
                     calculatedQuote: Number(quote.total)
                 };
                 const loggedQuote = await logCalculatedQuote(verifiedLeadData);
-                if (!loggedQuote?.quoteId) throw new Error('The quote was priced but could not be assigned a booking number.');
+                if(requestRevision!==revision) return;
+                lastQuoteId = loggedQuote.quoteId;
                 lastQuoteId = loggedQuote.quoteId;
                 quoteResultEl.textContent = `Server-Verified Estimated Quote: $${Number(quote.total).toFixed(2)} | ${lastQuoteId}`;
                 bookBtn.style.display = 'inline-block';
@@ -2549,6 +2452,7 @@ input[type="number"].pkg-qty {
                 bookBtn.disabled = false;
                 downloadBtn.disabled = false;
             } catch (error) {
+                if(requestRevision!==revision) return;
                 console.error('Authoritative quote request failed:', error);
                 resetVerifiedQuote();
                 quoteResultEl.textContent = 'Unable to verify pricing right now.';
@@ -2609,7 +2513,7 @@ input[type="number"].pkg-qty {
             summaryText += `  Vehicle: ${vehicleTypeText}\n`;
             const shipmentProfile = buildShipmentProfile(collectPackageDataFromForm());
             const recommendedVehicle = shipmentProfile ? getVehicleRecommendation(shipmentProfile) : null;
-            summaryText += `  Capacity Recommendation: ${recommendedVehicle ? VEHICLE_CAPACITIES[recommendedVehicle].label : 'Custom dispatch review'}\n`;
+            summaryText += `  Equipment: ${recommendedVehicle ? VEHICLE_CAPACITIES[recommendedVehicle].label : 'Custom dispatch review'}\n`;
             summaryText += `  Pickup Date/Time: ${document.getElementById('pickupDate').value || 'N/A'} ${document.getElementById('pickupTime').value || 'N/A'}\n`;
             summaryText += `  Deliver By: ${document.getElementById('deliveryDate').value || 'N/A'} ${document.getElementById('deliveryTime').value || 'N/A'}\n`;
             const schedule = deriveUrgencyFromSchedule();
@@ -2629,6 +2533,10 @@ input[type="number"].pkg-qty {
             if (lastVerifiedQuote?.breakdown) {
                 const breakdown = lastVerifiedQuote.breakdown;
                 summaryText += "\nServer-Verified Price Details:\n";
+                summaryText += lastVerifiedQuote.shipmentClass+'\n';
+                for (const key of ['pickupFee','waitingFee','toll','operatingMinimum']) {
+                    if (breakdown[key]) summaryText += key+' '+formatCurrency(breakdown[key])+'\n';
+                }
                 summaryText += `  Mileage: ${formatCurrency(breakdown.mileageCost)}\n`;
                 summaryText += `  Weight: ${formatCurrency(breakdown.weightCost)}\n`;
                 if (breakdown.serviceAdjustment) summaryText += `  Service adjustments: ${formatCurrency(breakdown.serviceAdjustment)}\n`;
@@ -2694,6 +2602,7 @@ input[type="number"].pkg-qty {
             bookBtn.disabled = true;
             downloadBtn.disabled = true;
             try {
+                try {sessionStorage.setItem('xnDraft',JSON.stringify(leadData));} catch {}
                 const session = await fetchJsonWithRetry(`${BACKEND_BASE_URL}/create-checkout-session`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
