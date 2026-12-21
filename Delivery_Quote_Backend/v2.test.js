@@ -157,7 +157,7 @@ test('server geocodes every stop and fails closed on a bad address', async () =>
   });
   await assert.rejects(
     route([{ address: 'inside' }, { address: 'outside' }, { address: 'inside' }], rules, mock),
-    /delivery address is outside our service area.*stop 2/,
+    /address is outside our service area.*stop 2/,
   );
   const provider = (meters) => async (url) => {
     if (url.includes('geocode')) return mock(url);
@@ -181,7 +181,51 @@ test('server geocodes every stop and fails closed on a bad address', async () =>
   await assert.rejects(route(stops, allowed, provider(160935)), /Stop 2 exceeds/);
   await assert.rejects(
     route([{ address: 'outside' }, { address: 'inside' }], allowed, provider(100)),
-    /pickup address is outside/,
+    /address is outside our service area.*stop 1/,
+  );
+});
+test('outside addresses share one message across states and countries', async () => {
+  process.env.ROUTES_SERVER_KEY = 'test';
+  process.env.DISPATCH_ORIGIN = 'test';
+  const provider = async (url) => {
+    assert.ok(url.includes('/geocode/json?'), 'outside-area stops must fail before routing');
+    const query = new URL(url).searchParams;
+    assert.equal(query.has('components'), false);
+    const address = query.get('address');
+    if (address.includes('Missing')) return Response.json({ results: [] });
+    const outside = address.includes('Atlanta') || address.includes('Toronto');
+    const location = address.includes('Atlanta')
+      ? { lng: -84.388, lat: 33.75 }
+      : address.includes('Toronto')
+        ? { lng: -79.38, lat: 43.65 }
+        : { lng: -82.45, lat: 27.95 };
+    const result = {
+      place_id: outside ? 'outside' : 'tampa',
+      geometry: {
+        location_type: outside ? 'GEOMETRIC_CENTER' : 'ROOFTOP',
+        location,
+      },
+    };
+    return Response.json({
+      results: address.includes('Atlanta') ? [result, { ...result, place_id: 'outside-2' }] : [result],
+    });
+  };
+  for (const address of [
+    '55 Trinity Avenue SW, Atlanta, GA 30303',
+    '100 Queen St W, Toronto, ON M5H 2N2, Canada',
+  ]) {
+    await assert.rejects(
+      route([{ address: 'Tampa, FL' }, { address }], rules, provider),
+      /address is outside our service area.*stop 2/,
+    );
+    await assert.rejects(
+      route([{ address }, { address: 'Tampa, FL' }], rules, provider),
+      /address is outside our service area.*stop 1/,
+    );
+  }
+  await assert.rejects(
+    route([{ address: 'Missing address' }, { address: 'Tampa, FL' }], rules, provider),
+    /Confirm the street address for stop 1/,
   );
 });
 test('policy bounds', () => {
