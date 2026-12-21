@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 process.env.STRIPE_SECRET_KEY = 'sk_test_simulated';
-const { calculateAuthoritativeQuote: calc } = require('./server');
+const { calculateAuthoritativeQuote: calc, customerQuote } = require('./server');
 const { inside, distances, route } = require('./travel');
 const { validate } = require('./operations');
 const { pack, VAN } = require('./freight');
@@ -49,6 +49,18 @@ test('small and oversized rates, pickup after minimum, wait and hourly floors', 
     55,
   );
   assert.equal(quote({}, {}, { fees: { ...rules.fees, minPerHour: 60 } }).total, 110);
+});
+test('customer quote includes pickup travel in delivery service without a separate fee', () => {
+  const internal = quote({}, {}, {}, { pickupMiles: 15 });
+  const publicResult = customerQuote(internal);
+  assert.equal(publicResult.total, internal.total);
+  assert.equal(
+    publicResult.breakdown.deliveryService,
+    Number((internal.breakdown.mileageCost + internal.breakdown.pickupFee).toFixed(2)),
+  );
+  assert.equal(Object.hasOwn(publicResult, 'pickupMiles'), false);
+  assert.equal(Object.hasOwn(publicResult.breakdown, 'pickupFee'), false);
+  assert.equal(Object.hasOwn(publicResult.breakdown, 'mileageCost'), false);
 });
 test('eligibility and input validation', () => {
   for (const pkg of [

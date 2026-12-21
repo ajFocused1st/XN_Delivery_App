@@ -334,6 +334,18 @@ function calculateAuthoritativeQuote(leadData, {version, rules:p}, travel, disab
 }
 
 
+function customerQuote(quote) {
+  const { pickupMiles, breakdown, ...publicDetails } = quote;
+  const { pickupFee, mileageCost, ...publicBreakdown } = breakdown;
+  return {
+    ...publicDetails,
+    breakdown: {
+      deliveryService: Number((mileageCost + pickupFee).toFixed(2)),
+      ...publicBreakdown,
+    },
+  };
+}
+
 // --- Middleware ---
 function normalizeOrigin(value) {
   if (!value) return null;
@@ -861,8 +873,7 @@ app.post('/check-route',async(req,res)=>{
   try {
     const policy=await ops.current(pool);
     const trip=await travelFor(req.body.stopsData,policy);
-    const p=policy.rules;
-    res.json({miles:+trip.totalMiles.toFixed(2),pickupFee:+(Math.max(0,trip.pickupMiles-p.includedPickup)*p.pickupRate).toFixed(2)});
+    res.json({miles:+trip.totalMiles.toFixed(2)});
   }catch(e){res.status(422).json({message:e.message});}
 });
 async function verify(input,exclude=null) {
@@ -877,8 +888,7 @@ async function verify(input,exclude=null) {
 }
 app.get('/service-policy',async(req,res)=>{
   const {rules:p}=await ops.current(pool);
-  res.json({maxBaseMiles:p.maxBaseMiles,
-    pickupRate:p.pickupRate,includedPickup:p.includedPickup});
+  res.json({maxBaseMiles:p.maxBaseMiles});
 });
 app.get('/booking-status',async(req,res)=>{
   res.set('Cache-Control','no-store');
@@ -901,7 +911,7 @@ app.post('/calculate-quote', async (req, res) => {
     const quote = await verify(req.body);
     return res.status(200).json({
       status: 'success',
-      quote,
+      quote: customerQuote(quote),
     });
   } catch (error) {
     console.warn('Invalid quote details received for calculation:', error.message);
@@ -1079,7 +1089,7 @@ app.get('/', (req, res) => {
 
 // Start the server
 const PORT = process.env.PORT || 10000;
-module.exports={app,pool,stripe,reconcileHolds,ensureLeadsTableExists,calculateAuthoritativeQuote};
+module.exports={app,pool,stripe,reconcileHolds,ensureLeadsTableExists,calculateAuthoritativeQuote,customerQuote};
 if(require.main===module) ensureLeadsTableExists()
   .then(()=>{
     const sweep=()=>reconcileHolds().catch(error=>console.error('Reservation reconciliation failed',error.message));
